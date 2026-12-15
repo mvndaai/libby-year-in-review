@@ -4,7 +4,7 @@
 //
 //	libby.load(text)   -> {years:[...]} | {error}
 //	libby.enrich()     -> Promise<void>     // looks up narrators, audiobook lengths, ebook pages
-//	libby.stats(year)  -> stats object | {error}
+//	libby.stats(year, dnfKeys?) -> stats object | {error}
 package main
 
 import (
@@ -58,9 +58,15 @@ func stats(_ js.Value, args []js.Value) any {
 		return errJS(fmt.Errorf("no export loaded"))
 	}
 	if len(args) < 1 {
-		return errJS(fmt.Errorf("stats(year) needs a year"))
+		return errJS(fmt.Errorf("stats(year, dnfKeys) needs a year"))
 	}
-	return toJS(current.ForYear(args[0].Int(), time.Now()))
+	dnf := map[string]bool{}
+	if len(args) > 1 && args[1].Type() == js.TypeObject {
+		for i := range args[1].Length() {
+			dnf[args[1].Index(i).String()] = true
+		}
+	}
+	return toJS(current.ForYear(args[0].Int(), time.Now(), dnf))
 }
 
 // promise runs fn in a goroutine and settles a JS Promise with its result.

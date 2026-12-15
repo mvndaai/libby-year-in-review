@@ -1,16 +1,35 @@
 // UI glue: the Go wasm module (window.libby) parses the export and computes
-// stats; this file handles the input, the book picker, and drawing the image.
+// stats; this file handles the input, the cover arranger, the book list, and
+// drawing the image. Everything the user does is saved in localStorage so a
+// refresh picks up where they left off.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
 const W = 1080, H = 1920;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MAX_COVERS = 40;
+const DEFAULT_COVERS = 20;
 
 let stats = null;
-// pick is the per-year choice of which covers go on the image, and in what order.
-// { year, sort: "recent"|"title"|"author"|"custom", order: [key], off: Set<key>, count: "auto"|number }
+// pick is the per-year state:
+// { year, sort: "recent"|"title"|"author", covers: [key] (image order), count: "all"|number, dnf: [key] }
 let pick = null;
+
+// ---- storage ---------------------------------------------------------------
+
+const store = {
+  get(key) {
+    try { return JSON.parse(localStorage.getItem(key) ?? "null"); } catch { return null; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+  },
+  clearAll() {
+    try {
+      for (const k of Object.keys(localStorage)) if (k.startsWith("libby-")) localStorage.removeItem(k);
+    } catch { /* ignore */ }
+  },
+};
 
 // ---- boot wasm -------------------------------------------------------------
 
@@ -19,6 +38,8 @@ window.addEventListener("libby-ready", () => {
   $("usePaste").disabled = false;
   $("usePaste").textContent = "Make my review";
   $("file").disabled = false;
+  const saved = store.get("libby-export");
+  if (typeof saved === "string" && saved) loadText(saved, true);
 });
 WebAssembly.instantiateStreaming(fetch("main.wasm"), go.importObject)
   .then((r) => go.run(r.instance))
@@ -42,21 +63,39 @@ $("usePaste").addEventListener("click", () => {
   loadText(text);
 });
 
-function loadText(text) {
+$("forget").addEventListener("click", () => {
+  store.clearAll();
+  location.reload();
+});
+
+function loadText(text, restored = false) {
   const res = libby.load(text);
   if (res.error) return setStatus(res.error, true);
+  if (!restored) $("paste").value = "";
+  const savedOK = store.set("libby-export", text);
+  $("savedNote").hidden = false;
+  $("savedNote").firstChild.textContent = restored
+    ? "Using the timeline you loaded before. "
+    : savedOK ? "Saved in this browser, so a refresh keeps your work. " : "Couldn't save in this browser, so a refresh will start over. ";
+
   const sel = $("year");
   sel.innerHTML = "";
   for (const y of res.years) sel.add(new Option(y, y));
+  const lastYear = store.get("libby-year");
+  sel.value = res.years.includes(lastYear) ? lastYear : res.years[0];
+
   setStatus("Looking up narrators, audiobook lengths and page counts…");
   $("result").hidden = false;
-  showYear(res.years[0]);
+  showYear(Number(sel.value));
   libby.enrich()
-    .then(() => { setStatus(""); showYear(Number($("year").value)); })
+    .then(() => { setStatus(""); refresh(); })
     .catch((e) => setStatus(`Couldn't look up book details: ${e.message}`, true));
 }
 
-$("year").addEventListener("change", () => showYear(Number($("year").value)));
+$("year").addEventListener("change", () => {
+  store.set("libby-year", Number($("year").value));
+  showYear(Number($("year").value));
+});
 
 // ---- formatting ------------------------------------------------------------
 
@@ -87,38 +126,16 @@ function loanText(l) {
 
 const hours = (min) => Math.round(min / 60);
 
-// ---- picking covers ---------------------------------------------------------
-
-function storageKey(year) { return `libby-pick-${year}`; }
-
-function savePick() {
-  try {
-    localStorage.setItem(storageKey(pick.year), JSON.stringify({
-      sort: pick.sort, order: pick.order, off: [...pick.off], count: pick.count,
-    }));
-  } catch { /* storage unavailable: choices just won't persist */ }
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
 }
 
-function loadPick(year, books) {
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(storageKey(year)) || "null"); } catch { /* ignore */ }
-  const keys = new Set(books.map((b) => b.key));
-  const p = {
-    year,
-    sort: saved?.sort || "recent",
-    off: new Set((saved?.off || []).filter((k) => keys.has(k))),
-    count: saved?.count ?? "auto",
-    order: [],
-  };
-  if (p.sort === "custom" && Array.isArray(saved?.order)) {
-    const kept = saved.order.filter((k) => keys.has(k));
-    const seen = new Set(kept);
-    p.order = kept.concat(sortKeys(books.filter((b) => !seen.has(b.key)), "recent"));
-  } else {
-    p.order = sortKeys(books, p.sort);
-  }
-  return p;
-}
+// ---- state -----------------------------------------------------------------
+
+const pickKey = (year) => `libby-pick-${year}`;
+const savePick = () => store.set(pickKey(pick.year), pick);
 
 // firstAuthorSurname turns "Brandon Sanderson, Janci Patterson" into "sanderson".
 function firstAuthorSurname(author) {
@@ -129,111 +146,84 @@ function firstAuthorSurname(author) {
 const sortTitle = (t) => (t || "").replace(/^(the|a|an)\s+/i, "");
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
-function sortKeys(books, sort) {
+function sortBooks(books, sort) {
   const list = [...books];
   switch (sort) {
     case "title":
-      list.sort((a, b) => collator.compare(sortTitle(a.title), sortTitle(b.title)));
-      break;
+      return list.sort((a, b) => collator.compare(sortTitle(a.title), sortTitle(b.title)));
     case "author":
-      list.sort((a, b) => collator.compare(firstAuthorSurname(a.author), firstAuthorSurname(b.author))
+      return list.sort((a, b) => collator.compare(firstAuthorSurname(a.author), firstAuthorSurname(b.author))
         || collator.compare(a.author, b.author)
         || collator.compare(sortTitle(a.title), sortTitle(b.title)));
-      break;
     default: // recent: last borrowed or returned first
-      list.sort((a, b) => b.last - a.last);
+      return list.sort((a, b) => b.last - a.last);
   }
-  return list.map((b) => b.key);
 }
 
-function autoCount(n) {
-  if (n >= 20) return 20;
-  if (n >= 12) return 12;
-  if (n >= 6) return 6;
-  return n;
+function defaultCovers(books) {
+  return sortBooks(books, "recent").slice(0, DEFAULT_COVERS).map((b) => b.key);
 }
-
-// coverBooks is what the image shows: selected books, in list order, up to the count.
-function coverBooks() {
-  const byKey = new Map(stats.books.map((b) => [b.key, b]));
-  const selected = pick.order.filter((k) => !pick.off.has(k)).map((k) => byKey.get(k));
-  const n = pick.count === "auto" ? autoCount(selected.length) : Math.min(pick.count, selected.length);
-  return selected.slice(0, n);
-}
-
-function changed() {
-  savePick();
-  updateListMarks();
-  scheduleDraw();
-}
-
-$("sort").addEventListener("change", () => {
-  pick.sort = $("sort").value;
-  if (pick.sort !== "custom") pick.order = sortKeys(stats.books, pick.sort);
-  renderList();
-  changed();
-});
-
-$("count").addEventListener("change", () => {
-  const v = $("count").value;
-  pick.count = v === "auto" ? "auto" : Number(v);
-  changed();
-});
-
-$("selectAll").addEventListener("click", () => {
-  pick.off.clear();
-  renderList();
-  changed();
-});
-
-$("selectNone").addEventListener("click", () => {
-  pick.off = new Set(pick.order);
-  renderList();
-  changed();
-});
-
-function setCustomOrder(order) {
-  pick.order = order;
-  pick.sort = "custom";
-  $("sort").value = "custom";
-  changed();
-}
-
-function move(key, delta) {
-  const i = pick.order.indexOf(key), j = i + delta;
-  if (i < 0 || j < 0 || j >= pick.order.length) return;
-  const order = [...pick.order];
-  [order[i], order[j]] = [order[j], order[i]];
-  const li = $("books").querySelector(`[data-key="${CSS.escape(key)}"]`);
-  if (delta < 0) li.previousElementSibling?.before(li);
-  else li.nextElementSibling?.after(li);
-  setCustomOrder(order);
-  li.querySelector(delta < 0 ? ".up" : ".down")?.focus();
-}
-
-// ---- render ----------------------------------------------------------------
 
 function showYear(year) {
-  stats = libby.stats(year);
+  const saved = store.get(pickKey(year));
+  pick = {
+    year,
+    sort: ["recent", "title", "author"].includes(saved?.sort) ? saved.sort : "recent",
+    covers: Array.isArray(saved?.covers) ? saved.covers : null,
+    count: saved?.count ?? "all",
+    dnf: Array.isArray(saved?.dnf) ? saved.dnf : [],
+  };
+  $("sort").value = pick.sort;
+  $("search").value = "";
+  refresh();
+}
+
+// refresh recomputes stats (DNF changes them) and re-renders everything.
+function refresh() {
+  stats = libby.stats(pick.year, pick.dnf);
   if (stats.error) return setStatus(stats.error, true);
   stats.books ||= [];
-  pick = loadPick(year, stats.books);
-  $("sort").value = pick.sort;
-  renderCountOptions();
+  stats.dnf ||= [];
+  const keys = new Set(stats.books.map((b) => b.key));
+  pick.dnf = pick.dnf.filter((k) => keys.has(k) || stats.dnf.some((b) => b.key === k));
+  pick.covers = pick.covers ? pick.covers.filter((k) => keys.has(k)) : defaultCovers(stats.books);
+  if (pick.count !== "all" && !(pick.count >= 1)) pick.count = "all";
+  savePick();
   renderStats(stats);
-  renderList();
-  updateListMarks();
+  renderCovers();
+  renderBooks();
+  renderDNF();
   scheduleDraw();
 }
 
-function renderCountOptions() {
-  const sel = $("count");
-  sel.innerHTML = "";
-  sel.add(new Option("Auto", "auto"));
-  for (let i = 1; i <= Math.min(MAX_COVERS, stats.books.length); i++) sel.add(new Option(i, i));
-  if (pick.count !== "auto" && pick.count > stats.books.length) pick.count = "auto";
-  sel.value = String(pick.count);
+const bookMap = () => new Map([...stats.books, ...stats.dnf].map((b) => [b.key, b]));
+
+// coverBooks is what the image shows: the arranged covers, up to the count.
+function coverBooks() {
+  const byKey = bookMap();
+  const n = pick.count === "all" ? MAX_COVERS : pick.count;
+  return pick.covers.slice(0, n).map((k) => byKey.get(k)).filter(Boolean);
 }
+
+function setCovers(covers) {
+  pick.covers = covers;
+  savePick();
+  renderCovers();
+  updateBookMarks();
+  scheduleDraw();
+}
+
+function toggleCover(key) {
+  setCovers(pick.covers.includes(key) ? pick.covers.filter((k) => k !== key) : [...pick.covers, key]);
+}
+
+function setDNF(key, on) {
+  pick.dnf = on ? [...new Set([...pick.dnf, key])] : pick.dnf.filter((k) => k !== key);
+  if (on) pick.covers = pick.covers.filter((k) => k !== key);
+  refresh();
+}
+
+// ---- stats tiles -----------------------------------------------------------
 
 function renderStats(s) {
   const tiles = [
@@ -249,109 +239,170 @@ function renderStats(s) {
     [s.topMonth || "—", "busiest month"],
     [s.returnedLoans ? fmtDays(s.avgDaysKept) : "—", s.returnedLoans ? `avg. before returning (${s.returnedLoans} returned)` : "no early returns"],
   );
-  $("stats").replaceChildren(...tiles.map(([v, l]) => {
-    const d = document.createElement("div");
-    d.className = "stat";
-    d.innerHTML = `<b></b><span></span>`;
-    d.querySelector("b").textContent = v;
-    d.querySelector("span").textContent = l;
-    return d;
-  }));
+  $("stats").replaceChildren(...tiles.map(([v, l]) => el("div", { className: "stat" },
+    el("b", { textContent: v }), el("span", { textContent: l }))));
 }
 
-function el(tag, props = {}, ...children) {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...children);
-  return e;
+// ---- cover arranger --------------------------------------------------------
+
+function renderCountOptions() {
+  const sel = $("count");
+  sel.innerHTML = "";
+  sel.add(new Option(`All (${Math.min(pick.covers.length, MAX_COVERS)})`, "all"));
+  const max = Math.min(MAX_COVERS, Math.max(pick.covers.length, typeof pick.count === "number" ? pick.count : 0));
+  for (let i = 1; i <= max; i++) sel.add(new Option(`First ${i}`, i));
+  sel.value = String(pick.count);
 }
 
-function renderList() {
-  const byKey = new Map(stats.books.map((b) => [b.key, b]));
-  if (!stats.books.length) {
-    $("books").replaceChildren(el("li", { textContent: "No borrows this year." }));
-    return;
-  }
-  $("books").replaceChildren(...pick.order.map((key) => {
+function renderCovers() {
+  renderCountOptions();
+  const byKey = bookMap();
+  const limit = pick.count === "all" ? MAX_COVERS : pick.count;
+  const list = $("covers");
+  list.replaceChildren(...pick.covers.map((key, i) => {
     const b = byKey.get(key);
-    const li = el("li", { draggable: true });
+    const li = el("li", { tabIndex: 0, title: `${b.title}. Drag, or focus and use the arrow keys, to move.` });
     li.dataset.key = key;
-
-    const check = el("input", { type: "checkbox", checked: !pick.off.has(key), title: "Show on image" });
-    check.setAttribute("aria-label", `Show ${b.title} on image`);
-    check.addEventListener("change", () => {
-      if (check.checked) pick.off.delete(key); else pick.off.add(key);
-      changed();
-    });
-
-    const title = el("div", { className: "title" },
-      el("a", { href: b.url, target: "_blank", rel: "noopener", textContent: b.title }));
-    if (b.borrows > 1) title.append(el("span", { className: "badge", textContent: `×${b.borrows}` }));
-
-    const who = [b.author];
-    if (b.narrators?.length) who.push(`narrated by ${b.narrators.join(", ")}`);
-    const len = fmtLength(b);
-    const meta = [b.format, len].filter(Boolean).join(", ");
-
-    const up = el("button", { type: "button", className: "icon up", textContent: "↑", title: "Move up" });
-    const down = el("button", { type: "button", className: "icon down", textContent: "↓", title: "Move down" });
-    up.setAttribute("aria-label", `Move ${b.title} up`);
-    down.setAttribute("aria-label", `Move ${b.title} down`);
-    up.addEventListener("click", () => move(key, -1));
-    down.addEventListener("click", () => move(key, 1));
-
-    li.append(
-      el("span", { className: "handle", textContent: "⠿", title: "Drag to reorder" }),
-      check,
-      el("span", { className: "slot" }),
-      el("img", { src: b.coverUrl, alt: "", loading: "lazy" }),
-      el("div", { className: "info" },
-        title,
-        el("small", { textContent: `${who.join(" · ")} · ${meta}` }),
-        el("small", { textContent: b.loans.map(loanText).join("; ") })),
-      el("div", { className: "moves" }, up, down),
-    );
+    li.classList.toggle("over-limit", i >= limit);
+    const remove = el("button", { type: "button", className: "remove", textContent: "×" });
+    remove.setAttribute("aria-label", `Remove ${b.title} from the image`);
+    remove.addEventListener("click", () => toggleCover(key));
+    li.append(el("img", { src: b.coverUrl, alt: b.title, draggable: false }), el("span", { className: "num", textContent: i + 1 }), remove);
     return li;
   }));
+  const shown = Math.min(pick.covers.length, limit);
+  $("coverHint").textContent = pick.covers.length
+    ? `${shown} cover${shown === 1 ? "" : "s"} on the image${pick.covers.length > shown ? `, ${pick.covers.length - shown} hidden by the limit` : ""}. Drag to rearrange.`
+    : "No covers yet. Add books from the list below.";
 }
 
-// updateListMarks numbers the books that will appear on the image.
-function updateListMarks() {
-  if (!stats.books.length) return;
-  const shown = new Map(coverBooks().map((b, i) => [b.key, i + 1]));
-  for (const li of $("books").children) {
-    const n = shown.get(li.dataset.key);
-    li.classList.toggle("on-image", !!n);
-    li.querySelector(".slot").textContent = n ? n : "";
+$("count").addEventListener("change", () => {
+  const v = $("count").value;
+  pick.count = v === "all" ? "all" : Number(v);
+  setCovers(pick.covers);
+});
+$("resetCovers").addEventListener("click", () => setCovers(defaultCovers(stats.books)));
+$("clearCovers").addEventListener("click", () => setCovers([]));
+
+// Pointer-based drag works for mouse, pen and touch alike.
+let drag = null;
+$("covers").addEventListener("pointerdown", (e) => {
+  const li = e.target.closest("li");
+  if (!li || e.target.closest("button") || e.button !== 0) return;
+  drag = { li, x: e.clientX, y: e.clientY, active: false };
+  li.setPointerCapture(e.pointerId);
+});
+$("covers").addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (!drag.active) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.active = true;
+    drag.li.classList.add("dragging");
   }
-  const selected = pick.order.length - pick.off.size;
-  $("pickHint").textContent = `${shown.size} of ${selected} selected on the image. Drag or use the arrows to reorder.`;
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("#covers li");
+  if (!over || over === drag.li) return;
+  const items = [...$("covers").children];
+  if (items.indexOf(over) > items.indexOf(drag.li)) over.after(drag.li); else over.before(drag.li);
+});
+function endDrag() {
+  if (!drag) return;
+  const { li, active } = drag;
+  drag = null;
+  li.classList.remove("dragging");
+  if (active) setCovers([...$("covers").children].map((x) => x.dataset.key));
+}
+$("covers").addEventListener("pointerup", endDrag);
+$("covers").addEventListener("pointercancel", endDrag);
+
+$("covers").addEventListener("keydown", (e) => {
+  const li = e.target.closest("li");
+  if (!li || e.target !== li) return;
+  const delta = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); toggleCover(li.dataset.key); return; }
+  if (!delta) return;
+  e.preventDefault();
+  const covers = [...pick.covers];
+  const i = covers.indexOf(li.dataset.key), j = i + delta;
+  if (j < 0 || j >= covers.length) return;
+  [covers[i], covers[j]] = [covers[j], covers[i]];
+  setCovers(covers);
+  $("covers").querySelector(`[data-key="${CSS.escape(covers[j])}"]`)?.focus();
+});
+
+// ---- book list (for finding books) ----------------------------------------
+
+function bookRow(b, actions) {
+  const who = [b.author];
+  if (b.narrators?.length) who.push(`narrated by ${b.narrators.join(", ")}`);
+  const meta = [b.format, fmtLength(b)].filter(Boolean).join(", ");
+  const title = el("div", { className: "title" },
+    el("a", { href: b.url, target: "_blank", rel: "noopener", textContent: b.title }));
+  if (b.borrows > 1) title.append(el("span", { className: "badge", textContent: `×${b.borrows}` }));
+  const li = el("li", {},
+    el("img", { src: b.coverUrl, alt: "", loading: "lazy" }),
+    el("div", { className: "info" },
+      title,
+      el("small", { textContent: `${who.join(" · ")} · ${meta}` }),
+      el("small", { textContent: b.loans.map(loanText).join("; ") })),
+    el("div", { className: "actions" }, ...actions));
+  li.dataset.key = b.key;
+  return li;
 }
 
-// Drag to reorder.
-let dragging = null;
-$("books").addEventListener("dragstart", (e) => {
-  dragging = e.target.closest("li");
-  if (!dragging) return;
-  dragging.classList.add("dragging");
-  e.dataTransfer.effectAllowed = "move";
-  e.dataTransfer.setData("text/plain", dragging.dataset.key);
+function matches(b, q) {
+  if (!q) return true;
+  return [b.title, b.author, ...(b.narrators || [])].some((s) => (s || "").toLowerCase().includes(q));
+}
+
+function renderBooks() {
+  const q = $("search").value.trim().toLowerCase();
+  const books = sortBooks(stats.books, pick.sort).filter((b) => matches(b, q));
+  if (!books.length) {
+    $("books").replaceChildren(el("li", { className: "empty", textContent: stats.books.length ? "No books match." : "No borrows this year." }));
+    return;
+  }
+  $("books").replaceChildren(...books.map((b) => {
+    const add = el("button", { type: "button", className: "toggle-cover" });
+    add.addEventListener("click", () => toggleCover(b.key));
+    const dnf = el("button", { type: "button", className: "secondary small", textContent: "DNF", title: "Didn't finish: leave it out of every total" });
+    dnf.setAttribute("aria-label", `Mark ${b.title} as did not finish`);
+    dnf.addEventListener("click", () => setDNF(b.key, true));
+    return bookRow(b, [add, dnf]);
+  }));
+  updateBookMarks();
+}
+
+// updateBookMarks shows which books are on the image without re-rendering the list.
+function updateBookMarks() {
+  const pos = new Map(pick.covers.map((k, i) => [k, i + 1]));
+  for (const li of $("books").children) {
+    const btn = li.querySelector(".toggle-cover");
+    if (!btn) continue;
+    const n = pos.get(li.dataset.key);
+    li.classList.toggle("on-image", !!n);
+    btn.textContent = n ? `#${n} ✓` : "+ Image";
+    btn.className = `toggle-cover small ${n ? "" : "secondary"}`;
+    btn.setAttribute("aria-label", n ? "Remove from image" : "Add to image");
+    btn.title = n ? "On the image, click to remove" : "Add to the image";
+  }
+}
+
+$("sort").addEventListener("change", () => {
+  pick.sort = $("sort").value;
+  savePick();
+  renderBooks();
 });
-$("books").addEventListener("dragover", (e) => {
-  if (!dragging) return;
-  e.preventDefault();
-  const over = e.target.closest("li");
-  if (!over || over === dragging) return;
-  const r = over.getBoundingClientRect();
-  if (e.clientY < r.top + r.height / 2) over.before(dragging); else over.after(dragging);
-});
-$("books").addEventListener("drop", (e) => e.preventDefault());
-$("books").addEventListener("dragend", () => {
-  if (!dragging) return;
-  dragging.classList.remove("dragging");
-  dragging = null;
-  const order = [...$("books").children].map((li) => li.dataset.key);
-  if (order.join() !== pick.order.join()) setCustomOrder(order);
-});
+$("search").addEventListener("input", renderBooks);
+
+function renderDNF() {
+  $("dnfPanel").hidden = !stats.dnf.length;
+  $("dnfList").replaceChildren(...stats.dnf.map((b) => {
+    const undo = el("button", { type: "button", className: "secondary small", textContent: "Undo" });
+    undo.setAttribute("aria-label", `Count ${b.title} again`);
+    undo.addEventListener("click", () => setDNF(b.key, false));
+    return bookRow(b, [undo]);
+  }));
+}
 
 // ---- image ----------------------------------------------------------------
 

@@ -53,23 +53,46 @@
   .toolbar.pick label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; font-size: 14px; }
   .toolbar.pick select { padding: 6px 8px; }
   button.small { padding: 6px 12px; font-size: 14px; }
+  .preview { position: sticky; top: 16px; }
+  @media (max-width: 800px) { .preview { position: static; } }
+  .panel { margin-top: 28px; }
+  .panel-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .panel-head h2 { margin: 0 auto 0 0; }
+  .panel-head label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; font-size: 14px; }
+  .panel-head select, .panel-head input[type=search] { padding: 6px 8px; font-size: 14px; }
+  input[type=search] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; flex: 1 1 180px; min-width: 0; }
+  .panel > .hint { margin: 0 0 10px; }
+
+  ol.covers { list-style: none; margin: 0; padding: 12px; display: grid; gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-height: 60px; }
+  ol.covers li { position: relative; aspect-ratio: 3 / 4; border-radius: 6px; cursor: grab; touch-action: none;
+    user-select: none; outline-offset: 2px; transition: opacity .15s; }
+  ol.covers li:focus-visible { outline: 2px solid var(--accent); }
+  ol.covers li.dragging { opacity: .6; cursor: grabbing; outline: 2px dashed var(--accent); }
+  ol.covers li.over-limit { opacity: .3; }
+  ol.covers img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; display: block; pointer-events: none; }
+  ol.covers .num { position: absolute; left: 4px; bottom: 4px; background: rgba(0,0,0,.75); color: #fff;
+    font: 700 11px Inter, sans-serif; border-radius: 99px; padding: 1px 6px; }
+  ol.covers .remove { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; padding: 0;
+    border-radius: 50%; font-size: 14px; line-height: 22px; background: var(--fg); color: var(--bg);
+    opacity: 0; transition: opacity .15s; }
+  ol.covers li:hover .remove, ol.covers li:focus-within .remove { opacity: 1; }
+  @media (hover: none) { ol.covers .remove { opacity: 1; } }
+
   ol.books { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
-  ol.books li { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px;
-    border: 1px solid transparent; opacity: .55; transition: opacity .15s, background .15s; }
-  ol.books li.on-image { opacity: 1; background: var(--card); border-color: var(--line); }
-  ol.books li.dragging { outline: 2px dashed var(--accent); opacity: .8; }
-  ol.books .handle { cursor: grab; color: var(--muted); font-size: 18px; user-select: none; touch-action: none; }
-  ol.books input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; margin: 0; }
-  ol.books .slot { width: 22px; text-align: right; font: 700 13px Inter, sans-serif; color: var(--accent); flex: none; }
+  ol.books li { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px; border: 1px solid transparent; }
+  ol.books li.on-image { background: var(--card); border-color: var(--line); }
+  ol.books li.empty { color: var(--muted); }
   ol.books img { width: 42px; height: 56px; object-fit: cover; border-radius: 5px; flex: none; background: var(--line); }
   ol.books .info { flex: 1; min-width: 0; }
   ol.books a { color: inherit; font-weight: 600; text-decoration: none; }
   ol.books a:hover { text-decoration: underline; }
   ol.books small { display: block; color: var(--muted); }
-  ol.books .moves { display: flex; flex-direction: column; gap: 2px; flex: none; }
-  ol.books button.icon { padding: 0 8px; font-size: 13px; line-height: 22px; background: transparent;
-    color: var(--muted); border: 1px solid var(--line); border-radius: 6px; }
-  ol.books button.icon:hover { color: var(--fg); }
+  ol.books .actions { display: flex; gap: 6px; flex: none; }
+  ol.books .toggle-cover { min-width: 84px; }
+  .saved { font-size: 14px; color: var(--muted); margin: 12px 0 0; }
+  .linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
   .badge { font-size: 12px; background: var(--line); border-radius: 99px; padding: 1px 8px; margin-left: 6px; }
 </style>
 </head>
@@ -80,7 +103,9 @@
 
   <section class="card">
     <ol class="steps">
-      <li>In Libby, open <em>Shelf → Timeline → Actions → Export Timeline → Data (JSON)</em>.</li>
+      <li>In Libby, open <em>Shelf → Timeline</em>.</li>
+      <li><strong>Remove all filters</strong> so the timeline shows everything you've borrowed.</li>
+      <li>Tap <em>Actions → Export Timeline → Data (JSON)</em>.</li>
       <li>Open the link it gives you, then copy all the text (or save the file).</li>
       <li>Paste or upload it here.</li>
     </ol>
@@ -91,11 +116,12 @@
       <span class="hint" style="margin:0">or</span>
       <label class="btn secondary upload">Upload file<input id="file" type="file" accept=".json,application/json" hidden disabled></label>
     </div>
+    <p id="savedNote" class="saved" hidden>Saved. <button id="forget" type="button" class="linkish">Clear saved data</button></p>
     <p id="status" class="status" role="status"></p>
   </section>
 
   <section id="result" hidden>
-    <div>
+    <div class="preview">
       <canvas id="canvas" width="1080" height="1920" aria-label="Year in review image"></canvas>
     </div>
     <div>
@@ -106,20 +132,36 @@
         <button id="share" type="button" class="secondary" hidden>Share</button>
       </div>
       <div class="stats" id="stats"></div>
-      <h2>Books</h2>
-      <div class="toolbar pick">
-        <label>Order <select id="sort">
-          <option value="recent">Last borrowed or returned</option>
-          <option value="title">Title</option>
-          <option value="author">Author</option>
-          <option value="custom">Custom (drag to reorder)</option>
-        </select></label>
-        <label>Covers on image <select id="count"></select></label>
-        <button id="selectAll" type="button" class="secondary small">Select all</button>
-        <button id="selectNone" type="button" class="secondary small">Select none</button>
-      </div>
-      <p class="hint" id="pickHint" style="margin:-6px 0 12px"></p>
-      <ol class="books" id="books"></ol>
+
+      <section class="panel" aria-labelledby="coversTitle">
+        <div class="panel-head">
+          <h2 id="coversTitle">On the image</h2>
+          <label>Show <select id="count"></select></label>
+          <button id="resetCovers" type="button" class="secondary small" title="Most recent 20 books">Reset</button>
+          <button id="clearCovers" type="button" class="secondary small">Clear</button>
+        </div>
+        <p class="hint" id="coverHint"></p>
+        <ol class="covers" id="covers"></ol>
+      </section>
+
+      <section class="panel" aria-labelledby="booksTitle">
+        <div class="panel-head">
+          <h2 id="booksTitle">Books</h2>
+          <input id="search" type="search" placeholder="Search title, author, narrator" aria-label="Search books">
+          <label>Sort <select id="sort">
+            <option value="recent">Last borrowed or returned</option>
+            <option value="title">Title</option>
+            <option value="author">Author</option>
+          </select></label>
+        </div>
+        <ol class="books" id="books"></ol>
+      </section>
+
+      <section class="panel" id="dnfPanel" aria-labelledby="dnfTitle" hidden>
+        <h2 id="dnfTitle">Did not finish</h2>
+        <p class="hint">Left out of every total and off the image.</p>
+        <ol class="books" id="dnfList"></ol>
+      </section>
     </div>
   </section>
 </main>

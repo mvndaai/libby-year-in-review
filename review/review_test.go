@@ -39,7 +39,7 @@ func TestForYear(t *testing.T) {
 	if got := ex.Years(); len(got) != 2 || got[0] != 2025 || got[1] != 2024 {
 		t.Fatalf("years = %v (holds-only years must not appear)", got)
 	}
-	s := ex.ForYear(2025, now)
+	s := ex.ForYear(2025, now, nil)
 	if len(s.Books) != 2 || s.TotalBorrows != 3 {
 		t.Fatalf("books=%d borrows=%d", len(s.Books), s.TotalBorrows)
 	}
@@ -119,7 +119,7 @@ func TestNarrators(t *testing.T) {
 		t.Fatal(err)
 	}
 	ex.SetMeta(m)
-	s := ex.ForYear(2026, now)
+	s := ex.ForYear(2026, now, nil)
 	if !s.MetaReady || fmt.Sprint(s.TopNarrators) != "[{N1 2} {N2 1}]" {
 		t.Fatalf("narrators = %v", s.TopNarrators)
 	}
@@ -162,5 +162,26 @@ func TestPages(t *testing.T) {
 	}
 	if n, err := ParsePages([]byte(`{"docs":[]}`)); n != 0 || err != nil {
 		t.Fatalf("pages = %d, %v", n, err)
+	}
+}
+
+func TestDNF(t *testing.T) {
+	ex := export(t,
+		ev("1", "A", "X", "audiobook", "Borrowed", "", ms(2026, 3, 1)),
+		ev("1", "A", "X", "audiobook", "Returned", "", ms(2026, 3, 2)),
+		ev("2", "B", "Y", "ebook", "Borrowed", "", ms(2026, 4, 1)),
+		ev("2", "B", "Y", "ebook", "Borrowed", "", ms(2026, 5, 1)),
+	)
+	ex.SetMeta(Meta{"1": {Minutes: 600, Narrators: []string{"N"}}})
+	s := ex.ForYear(2026, now, map[string]bool{"1": true})
+	if len(s.Books) != 1 || s.Books[0].Title != "B" || s.Books[0].Borrows != 2 {
+		t.Fatalf("books = %+v", s.Books)
+	}
+	if len(s.DNF) != 1 || s.DNF[0].Title != "A" || len(s.DNF[0].Loans) != 1 {
+		t.Fatalf("dnf = %+v", s.DNF)
+	}
+	if s.TotalBorrows != 2 || s.Audiobooks != 0 || s.MinutesListened != 0 || len(s.TopNarrators) != 0 ||
+		s.Fastest != nil || s.ReturnedLoans != 0 || s.Months[2] != 0 || s.TopAuthors[0].Name != "Y" {
+		t.Fatalf("DNF title leaked into stats: %+v", s)
 	}
 }

@@ -7,16 +7,26 @@ pages read, a cover collage you choose, top authors, top narrators, busiest mont
 borrows per month, and your fastest finish.
 
 ## Use it
-1. In Libby: **Shelf → Timeline → Actions → Export Timeline → Data (JSON)**.
-2. Open the link it gives you and copy all the text (or save the file).
-3. Paste or upload it into the page.
+1. In Libby: **Shelf → Timeline**, and **remove all filters** so it shows everything.
+2. **Actions → Export Timeline → Data (JSON)**.
+3. Open the link it gives you and copy all the text (or save the file).
+4. Paste or upload it into the page.
 
 Libby's link can't be fetched by the page itself: it sends no CORS headers, so browsers
 block other sites from downloading it. That's why the JSON is pasted in.
 
-In the book list you can pick the order (last borrowed or returned, title, author, or drag
-for a custom order), tick which books go on the image, and choose how many covers to show.
-Choices are remembered per year in your browser.
+The page has three parts next to the image preview:
+- **On the image**: the covers on the image, in order. Drag to rearrange (mouse or touch),
+  or focus a cover and use the arrow keys; × or Delete removes one. "Show" limits how many
+  appear; covers past the limit stay in the list, faded.
+- **Books**: every book that year, to find and add to the image. Search by title, author or
+  narrator, and sort by last borrowed or returned, title, or author. Sorting doesn't change
+  the image order.
+- **Did not finish**: mark a book DNF and it's left out of every total (book count, hours,
+  pages, authors, narrators, months, fastest finish) and off the image. Undo puts it back.
+
+Everything is saved in the browser's localStorage, including the pasted timeline and
+the choices for each year, so a refresh keeps your work. "Clear saved data" resets it.
 
 ## How the numbers work
 - **Loan length**: each borrow is paired with the next "Returned" event for the same title
@@ -27,7 +37,8 @@ Choices are remembered per year in your browser.
   (`thunder.api.overdrive.com/v2/media/bulk`), which Libby itself uses.
 - **Ebook pages** come from Open Library (median page count across the work's editions),
   looked up by ISBN, then by title and author.
-- Hours and pages count each distinct title once per year, and assume you finished it.
+- Hours and pages count each distinct title once per year, and assume you finished it
+  (mark it DNF if you didn't).
 
 All of these APIs allow browser requests, so the app works on static hosting such as
 GitHub Pages.
@@ -42,4 +53,4 @@ Any static file server pointed at `web/` works too, after `make build`.
 - `review/` – pure Go: parse the export, pair loans, compute per-year stats (`go test ./...`).
 - `cmd/wasm/` – exposes `libby.load`, `libby.enrich`, `libby.stats` to JavaScript.
 - `cmd/server/` – tiny static file server for local testing.
-- `web/` – `index.html` + `app.js` (input, book picker, canvas drawing).
+- `web/` – `index.html` + `app.js` (input, cover arranger, book list, DNF, canvas drawing).

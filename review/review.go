@@ -127,6 +127,7 @@ type Stats struct {
 	Year         int     `json:"year"`
 	Years        []int   `json:"years"`
 	Books        []Book  `json:"books"` // distinct titles, most-borrowed then earliest first
+	DNF          []Book  `json:"dnf"`   // titles marked did-not-finish; excluded from every other field
 	TotalBorrows int     `json:"totalBorrows"`
 	Audiobooks   int     `json:"audiobooks"`
 	Ebooks       int     `json:"ebooks"`
@@ -152,23 +153,45 @@ type Stats struct {
 }
 
 // ForYear computes stats for a single calendar year (local time), with loan
-// end times measured as of now.
-func (ex *Export) ForYear(year int, now time.Time) Stats {
+// end times measured as of now. Titles whose Book.Key is in dnf are listed in
+// Stats.DNF and left out of everything else.
+func (ex *Export) ForYear(year int, now time.Time, dnf map[string]bool) Stats {
 	s := Stats{Year: year, Years: ex.Years(), MetaReady: ex.meta != nil}
-	loans := ex.Loans(now)
 	books := map[string]*Book{}
+	dnfBooks := map[string]*Book{}
 	authors := map[string]int{}
 	narrators := map[string]int{}
 	publishers := map[string]int{}
 	libraries := map[string]int{}
 	var keptDays float64
 
-	for _, l := range loans {
+	for _, l := range ex.Loans(now) {
 		e := l.event
 		t := e.Time()
 		if t.Year() != year {
 			continue
 		}
+		key := e.Key()
+		target := books
+		if dnf[key] {
+			target = dnfBooks
+		}
+		b, seen := target[key]
+		if !seen {
+			b = ex.newBook(key, e)
+			target[key] = b
+		}
+		b.Borrows++
+		b.Loans = append(b.Loans, l)
+		b.First = min(b.First, e.Timestamp)
+		b.Last = max(b.Last, l.Start)
+		if l.Status == LoanReturned {
+			b.Last = max(b.Last, l.End)
+		}
+		if dnf[key] {
+			continue
+		}
+
 		s.TotalBorrows++
 		s.Months[t.Month()-1]++
 		if e.Library.Text != "" {
@@ -181,58 +204,31 @@ func (ex *Export) ForYear(year int, now time.Time) Stats {
 				s.Fastest = &Finish{Title: e.Title.Text, Days: l.Days}
 			}
 		}
-
-		key := e.Key()
-		b, ok := books[key]
-		if !ok {
-			meta := ex.meta[e.Title.TitleID]
-			b = &Book{
-				Key:       key,
-				TitleID:   e.Title.TitleID,
-				Title:     e.Title.Text,
-				Author:    e.Author,
-				Narrators: meta.Narrators,
-				Minutes:   meta.Minutes,
-				Pages:     meta.Pages,
-				CoverURL:  e.Cover.URL,
-				Color:     e.Cover.Color,
-				Format:    e.Cover.Format,
-				URL:       e.Title.URL,
-				First:     e.Timestamp,
+		if seen {
+			continue // per-title tallies below count each title once
+		}
+		switch b.Format {
+		case "audiobook":
+			s.Audiobooks++
+			for _, n := range b.Narrators {
+				narrators[n]++
 			}
-			books[key] = b
-			switch e.Cover.Format {
-			case "audiobook":
-				s.Audiobooks++
-				for _, n := range b.Narrators {
-					narrators[n]++
-				}
-				if b.Minutes > 0 {
-					s.MinutesListened += b.Minutes
-					s.KnownMinutes++
-				}
-			case "ebook":
-				s.Ebooks++
-				if b.Pages > 0 {
-					s.PagesRead += b.Pages
-					s.KnownPages++
-				}
+			if b.Minutes > 0 {
+				s.MinutesListened += b.Minutes
+				s.KnownMinutes++
 			}
-			for _, a := range SplitAuthors(e.Author) {
-				authors[a]++
-			}
-			if e.Publisher != "" {
-				publishers[e.Publisher]++
+		case "ebook":
+			s.Ebooks++
+			if b.Pages > 0 {
+				s.PagesRead += b.Pages
+				s.KnownPages++
 			}
 		}
-		b.Borrows++
-		b.Loans = append(b.Loans, l)
-		b.Last = max(b.Last, l.Start)
-		if l.Status == LoanReturned {
-			b.Last = max(b.Last, l.End)
+		for _, a := range SplitAuthors(b.Author) {
+			authors[a]++
 		}
-		if e.Timestamp < b.First {
-			b.First = e.Timestamp
+		if e.Publisher != "" {
+			publishers[e.Publisher]++
 		}
 	}
 	if s.ReturnedLoans > 0 {
@@ -245,6 +241,9 @@ func (ex *Export) ForYear(year int, now time.Time) Stats {
 			s.Rereads = append(s.Rereads, *b)
 		}
 	}
+	for _, b := range dnfBooks {
+		s.DNF = append(s.DNF, *b)
+	}
 	byBorrowsThenDate := func(list []Book) func(i, j int) bool {
 		return func(i, j int) bool {
 			if list[i].Borrows != list[j].Borrows {
@@ -255,6 +254,7 @@ func (ex *Export) ForYear(year int, now time.Time) Stats {
 	}
 	sort.Slice(s.Books, byBorrowsThenDate(s.Books))
 	sort.Slice(s.Rereads, byBorrowsThenDate(s.Rereads))
+	sort.Slice(s.DNF, func(i, j int) bool { return s.DNF[i].Last > s.DNF[j].Last })
 
 	s.TopAuthors = top(authors, 5)
 	s.TopNarrators = top(narrators, 5)
@@ -271,6 +271,24 @@ func (ex *Export) ForYear(year int, now time.Time) Stats {
 		s.TopMonth = time.Month(best + 1).String()
 	}
 	return s
+}
+
+func (ex *Export) newBook(key string, e Event) *Book {
+	meta := ex.meta[e.Title.TitleID]
+	return &Book{
+		Key:       key,
+		TitleID:   e.Title.TitleID,
+		Title:     e.Title.Text,
+		Author:    e.Author,
+		Narrators: meta.Narrators,
+		Minutes:   meta.Minutes,
+		Pages:     meta.Pages,
+		CoverURL:  e.Cover.URL,
+		Color:     e.Cover.Color,
+		Format:    e.Cover.Format,
+		URL:       e.Title.URL,
+		First:     e.Timestamp,
+	}
 }
 
 // SplitAuthors splits Libby's comma-separated author list.
