@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Libby Year in Review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;600;700&display=swap">
+<style>
+  :root {
+    --bg: #f6f3ee; --fg: #1d1b19; --muted: #6b655d; --card: #fff; --line: #e3ddd3;
+    --accent: #a6234f; --accent-fg: #fff; --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151312; --fg: #f1ece4; --muted: #a59d92; --card: #201d1b; --line: #36312c;
+      --accent: #ef6f98; --accent-fg: #1a0d12; --err: #ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 Inter, system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font: 800 clamp(2rem, 6vw, 3rem)/1.1 Fraunces, Georgia, serif; margin: 0 0 8px; }
+  .lede { color: var(--muted); margin: 0 0 24px; max-width: 60ch; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  label { font-weight: 600; display: block; margin-bottom: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input[type=url], textarea, select {
+    font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; min-width: 0;
+  }
+  input[type=url] { flex: 1 1 320px; }
+  textarea { width: 100%; min-height: 120px; font: 13px/1.4 ui-monospace, monospace; }
+  button, .btn {
+    font: 600 15px Inter, sans-serif; border: 0; border-radius: 10px; padding: 10px 18px;
+    background: var(--accent); color: var(--accent-fg); cursor: pointer; text-decoration: none;
+  }
+  button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: wait; }
+  details { margin-top: 14px; color: var(--muted); }
+  details[open] { color: var(--fg); }
+  summary { cursor: pointer; }
+  .hint { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+  .status { min-height: 1.5em; margin: 12px 0 0; font-size: 14px; }
+  .status.err { color: var(--err); }
+  #result[hidden] { display: none; }
+  #result { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 28px; align-items: start; }
+  @media (max-width: 800px) { #result { grid-template-columns: minmax(0, 1fr); } }
+  canvas { width: 100%; height: auto; border-radius: 14px; display: block; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-bottom: 20px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat b { display: block; font: 800 1.6rem Fraunces, Georgia, serif; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  h2 { font: 700 1.25rem Fraunces, Georgia, serif; margin: 0 0 10px; }
+  ol.books { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  ol.books li { display: flex; gap: 12px; align-items: center; }
+  ol.books img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; flex: none; background: var(--line); }
+  ol.books a { color: inherit; font-weight: 600; text-decoration: none; }
+  ol.books a:hover { text-decoration: underline; }
+  ol.books small { display: block; color: var(--muted); }
+  .badge { font-size: 12px; background: var(--line); border-radius: 99px; padding: 1px 8px; margin-left: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Libby Year in Review</h1>
+  <p class="lede">Make a shareable image of what you read this year, like the yearly recaps other book apps put out.
+    In Libby, open <em>Shelf → Timeline → Actions → Export Timeline → Data (JSON)</em>, then copy the link.</p>
+
+  <section class="card">
+    <form id="linkForm">
+      <label for="link">Libby timeline JSON link</label>
+      <div class="row">
+        <input id="link" type="url" required placeholder="https://share.libbyapp.com/data/…/libbytimeline-all-all.json">
+        <button id="go" type="submit" disabled>Loading…</button>
+      </div>
+    </form>
+    <details>
+      <summary>Or upload or paste the JSON</summary>
+      <p class="hint">Use this if the link won't download, for example when the app is hosted without its proxy server.</p>
+      <div class="row" style="margin:10px 0">
+        <input id="file" type="file" accept=".json,application/json">
+      </div>
+      <textarea id="paste" placeholder='{"version":1,"timeline":[…]}'></textarea>
+      <div class="row" style="margin-top:8px"><button id="usePaste" class="secondary" type="button">Use pasted JSON</button></div>
+    </details>
+    <p id="status" class="status" role="status"></p>
+  </section>
+
+  <section id="result" hidden>
+    <div>
+      <canvas id="canvas" width="1080" height="1920" aria-label="Year in review image"></canvas>
+    </div>
+    <div>
+      <div class="toolbar">
+        <label for="year" style="margin:0">Year</label>
+        <select id="year"></select>
+        <button id="download" type="button">Download image</button>
+        <button id="share" type="button" class="secondary" hidden>Share</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <h2>Books</h2>
+      <ol class="books" id="books"></ol>
+    </div>
+  </section>
+</main>
+<script src="wasm_exec.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
