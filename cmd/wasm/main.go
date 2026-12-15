@@ -2,16 +2,17 @@
 
 // Command wasm exposes the review package to JavaScript as the global `libby`.
 //
-//	libby.fetch(link)  -> Promise<string>   // fetches export JSON text
 //	libby.load(text)   -> {years:[...]} | {error}
+//	libby.enrich()     -> Promise<void>     // looks up narrators, audiobook lengths, ebook pages
 //	libby.stats(year)  -> stats object | {error}
 package main
 
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
+	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/mvndaai/libby-year-in-review/review"
 )
@@ -20,9 +21,10 @@ var current *review.Export
 
 func main() {
 	js.Global().Set("libby", js.ValueOf(map[string]any{
-		"fetch": js.FuncOf(fetchLink),
 		"load":  js.FuncOf(load),
 		"stats": js.FuncOf(stats),
+
+		"enrich": js.FuncOf(enrich),
 	}))
 	js.Global().Call("dispatchEvent", js.Global().Get("Event").New("libby-ready"))
 	select {}
@@ -58,44 +60,83 @@ func stats(_ js.Value, args []js.Value) any {
 	if len(args) < 1 {
 		return errJS(fmt.Errorf("stats(year) needs a year"))
 	}
-	return toJS(current.ForYear(args[0].Int()))
+	return toJS(current.ForYear(args[0].Int(), time.Now()))
 }
 
-// fetchLink returns a Promise. It tries the Libby link directly first and,
-// because Libby does not send CORS headers, falls back to the same-origin
-// proxy served by cmd/server.
-func fetchLink(_ js.Value, args []js.Value) any {
-	link := ""
-	if len(args) > 0 {
-		link = args[0].String()
-	}
+// promise runs fn in a goroutine and settles a JS Promise with its result.
+func promise(fn func() (any, error)) js.Value {
 	return js.Global().Get("Promise").New(js.FuncOf(func(_ js.Value, p []js.Value) any {
 		resolve, reject := p[0], p[1]
 		go func() {
-			text, err := fetchText(link)
+			v, err := fn()
 			if err != nil {
 				reject.Invoke(js.Global().Get("Error").New(err.Error()))
 				return
 			}
-			resolve.Invoke(text)
+			resolve.Invoke(v)
 		}()
 		return nil
 	}))
 }
 
-func fetchText(link string) (string, error) {
-	link, err := review.CheckLink(link)
-	if err != nil {
-		return "", err
-	}
-	if text, err := get(link); err == nil {
-		return text, nil
-	}
-	text, err := get("api/fetch?url=" + url.QueryEscape(link))
-	if err != nil {
-		return "", fmt.Errorf("could not download the export (%v). Open the link, save the file, and upload or paste it instead", err)
-	}
-	return text, nil
+// enrich looks up what the export lacks: narrators and running times from
+// the OverDrive catalog, and ebook page counts from Open Library. A failed
+// page lookup only leaves that book without a page count.
+func enrich(js.Value, []js.Value) any {
+	ex := current
+	return promise(func() (any, error) {
+		if ex == nil {
+			return nil, fmt.Errorf("no export loaded")
+		}
+		meta := review.Meta{}
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+
+		urls := review.MetaURLs(ex.TitleIDs())
+		errs := make([]error, len(urls))
+		for i, u := range urls {
+			wg.Go(func() {
+				body, err := get(u)
+				if err == nil {
+					mu.Lock()
+					err = review.ParseMeta([]byte(body), meta)
+					mu.Unlock()
+				}
+				errs[i] = err
+			})
+		}
+
+		sem := make(chan struct{}, 4) // be polite to Open Library
+		for _, b := range ex.Ebooks() {
+			wg.Go(func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				for _, u := range review.PagesURLs(b) {
+					body, err := get(u)
+					if err != nil {
+						continue
+					}
+					if n, _ := review.ParsePages([]byte(body)); n > 0 {
+						mu.Lock()
+						tm := meta[b.TitleID]
+						tm.Pages = n
+						meta[b.TitleID] = tm
+						mu.Unlock()
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+
+		for _, err := range errs {
+			if err != nil {
+				return nil, fmt.Errorf("looking up narrators and lengths: %w", err)
+			}
+		}
+		ex.SetMeta(meta)
+		return nil, nil
+	})
 }
 
 // get fetches u with the browser's fetch API. net/http would work too but

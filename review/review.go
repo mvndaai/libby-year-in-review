@@ -13,6 +13,8 @@ import (
 type Export struct {
 	Version  int     `json:"version"`
 	Timeline []Event `json:"timeline"`
+
+	meta Meta // filled by SetMeta
 }
 
 // Event is a single timeline entry (borrow, hold, return, ...).
@@ -39,8 +41,27 @@ type Event struct {
 	} `json:"library"`
 }
 
+// Activities in the export that matter here. Holds are ignored.
+const (
+	Borrowed = "Borrowed"
+	Returned = "Returned"
+)
+
 // Time returns the event time in the local zone.
 func (e Event) Time() time.Time { return time.UnixMilli(e.Timestamp).Local() }
+
+// Key identifies the title an event belongs to. The titleId is always present
+// and is the same for every event of a title; ISBN is missing on some entries.
+func (e Event) Key() string {
+	switch {
+	case e.Title.TitleID != "":
+		return e.Title.TitleID
+	case e.ISBN != "":
+		return "isbn:" + e.ISBN
+	default:
+		return e.Title.Text + "|" + e.Author
+	}
+}
 
 // Parse decodes a Libby export.
 func Parse(data []byte) (*Export, error) {
@@ -54,11 +75,13 @@ func Parse(data []byte) (*Export, error) {
 	return &ex, nil
 }
 
-// Years returns the years present in the export, newest first.
+// Years returns the years with at least one borrow, newest first.
 func (ex *Export) Years() []int {
 	seen := map[int]bool{}
 	for _, e := range ex.Timeline {
-		seen[e.Time().Year()] = true
+		if e.Activity == Borrowed {
+			seen[e.Time().Year()] = true
+		}
 	}
 	years := make([]int, 0, len(seen))
 	for y := range seen {
@@ -70,14 +93,21 @@ func (ex *Export) Years() []int {
 
 // Book is a distinct title borrowed during the year.
 type Book struct {
-	Title    string `json:"title"`
-	Author   string `json:"author"`
-	CoverURL string `json:"coverUrl"`
-	Color    string `json:"color"`
-	Format   string `json:"format"`
-	URL      string `json:"url"`
-	Borrows  int    `json:"borrows"`
-	First    int64  `json:"first"` // unix millis of first borrow in the year
+	Key       string   `json:"key"` // stable id, see Event.Key
+	TitleID   string   `json:"titleId"`
+	Title     string   `json:"title"`
+	Author    string   `json:"author"`
+	Narrators []string `json:"narrators,omitempty"`
+	CoverURL  string   `json:"coverUrl"`
+	Color     string   `json:"color"`
+	Format    string   `json:"format"`
+	URL       string   `json:"url"`
+	Borrows   int      `json:"borrows"`
+	First     int64    `json:"first"` // unix millis of first borrow in the year
+	Last      int64    `json:"last"`  // unix millis of the latest borrow or return
+	Loans     []Loan   `json:"loans"`
+	Minutes   int      `json:"minutes,omitempty"` // audiobook length, from the catalog
+	Pages     int      `json:"pages,omitempty"`   // ebook page count, from Open Library
 }
 
 // Count is a name with a tally.
@@ -86,76 +116,107 @@ type Count struct {
 	Count int    `json:"count"`
 }
 
+// Finish is a book that was returned, with how long it was kept.
+type Finish struct {
+	Title string  `json:"title"`
+	Days  float64 `json:"days"`
+}
+
 // Stats is the year-in-review summary.
 type Stats struct {
 	Year         int     `json:"year"`
 	Years        []int   `json:"years"`
 	Books        []Book  `json:"books"` // distinct titles, most-borrowed then earliest first
 	TotalBorrows int     `json:"totalBorrows"`
-	Holds        int     `json:"holds"`
-	Returns      int     `json:"returns"`
 	Audiobooks   int     `json:"audiobooks"`
 	Ebooks       int     `json:"ebooks"`
 	Months       [12]int `json:"months"` // borrows per month, Jan..Dec
 	TopMonth     string  `json:"topMonth"`
 	TopAuthors   []Count `json:"topAuthors"`
+	TopNarrators []Count `json:"topNarrators"`
 	TopPublisher []Count `json:"topPublishers"`
 	Libraries    []Count `json:"libraries"`
 	Rereads      []Book  `json:"rereads"` // titles borrowed more than once this year
+
+	// Loan lengths, from loans that ended with a "Returned" event.
+	ReturnedLoans int     `json:"returnedLoans"`
+	AvgDaysKept   float64 `json:"avgDaysKept"`
+	Fastest       *Finish `json:"fastest,omitempty"`
+	// Lengths, counted once per distinct title. Known* say how many titles had
+	// a length available.
+	MinutesListened int  `json:"minutesListened"`
+	PagesRead       int  `json:"pagesRead"`
+	KnownMinutes    int  `json:"knownMinutes"`
+	KnownPages      int  `json:"knownPages"`
+	MetaReady       bool `json:"metaReady"` // SetMeta has been called
 }
 
-// ForYear computes stats for a single calendar year (local time).
-func (ex *Export) ForYear(year int) Stats {
-	s := Stats{Year: year, Years: ex.Years()}
+// ForYear computes stats for a single calendar year (local time), with loan
+// end times measured as of now.
+func (ex *Export) ForYear(year int, now time.Time) Stats {
+	s := Stats{Year: year, Years: ex.Years(), MetaReady: ex.meta != nil}
+	loans := ex.Loans(now)
 	books := map[string]*Book{}
 	authors := map[string]int{}
+	narrators := map[string]int{}
 	publishers := map[string]int{}
 	libraries := map[string]int{}
+	var keptDays float64
 
-	for _, e := range ex.Timeline {
+	for _, l := range loans {
+		e := l.event
 		t := e.Time()
 		if t.Year() != year {
 			continue
 		}
-		switch e.Activity {
-		case "Placed on hold":
-			s.Holds++
-			continue
-		case "Returned":
-			s.Returns++
-			continue
-		case "Borrowed":
-		default:
-			continue
-		}
-
 		s.TotalBorrows++
 		s.Months[t.Month()-1]++
 		if e.Library.Text != "" {
 			libraries[e.Library.Text]++
 		}
-
-		key := e.Title.TitleID
-		if key == "" {
-			key = e.Title.Text + "|" + e.Author
+		if l.Status == LoanReturned {
+			s.ReturnedLoans++
+			keptDays += l.Days
+			if s.Fastest == nil || l.Days < s.Fastest.Days {
+				s.Fastest = &Finish{Title: e.Title.Text, Days: l.Days}
+			}
 		}
+
+		key := e.Key()
 		b, ok := books[key]
 		if !ok {
+			meta := ex.meta[e.Title.TitleID]
 			b = &Book{
-				Title:    e.Title.Text,
-				Author:   e.Author,
-				CoverURL: e.Cover.URL,
-				Color:    e.Cover.Color,
-				Format:   e.Cover.Format,
-				URL:      e.Title.URL,
-				First:    e.Timestamp,
+				Key:       key,
+				TitleID:   e.Title.TitleID,
+				Title:     e.Title.Text,
+				Author:    e.Author,
+				Narrators: meta.Narrators,
+				Minutes:   meta.Minutes,
+				Pages:     meta.Pages,
+				CoverURL:  e.Cover.URL,
+				Color:     e.Cover.Color,
+				Format:    e.Cover.Format,
+				URL:       e.Title.URL,
+				First:     e.Timestamp,
 			}
 			books[key] = b
 			switch e.Cover.Format {
 			case "audiobook":
 				s.Audiobooks++
+				for _, n := range b.Narrators {
+					narrators[n]++
+				}
+				if b.Minutes > 0 {
+					s.MinutesListened += b.Minutes
+					s.KnownMinutes++
+				}
 			case "ebook":
 				s.Ebooks++
+				if b.Pages > 0 {
+					s.PagesRead += b.Pages
+					s.KnownPages++
+				}
 			}
 			for _, a := range SplitAuthors(e.Author) {
 				authors[a]++
@@ -165,9 +226,17 @@ func (ex *Export) ForYear(year int) Stats {
 			}
 		}
 		b.Borrows++
+		b.Loans = append(b.Loans, l)
+		b.Last = max(b.Last, l.Start)
+		if l.Status == LoanReturned {
+			b.Last = max(b.Last, l.End)
+		}
 		if e.Timestamp < b.First {
 			b.First = e.Timestamp
 		}
+	}
+	if s.ReturnedLoans > 0 {
+		s.AvgDaysKept = round1(keptDays / float64(s.ReturnedLoans))
 	}
 
 	for _, b := range books {
@@ -188,6 +257,7 @@ func (ex *Export) ForYear(year int) Stats {
 	sort.Slice(s.Rereads, byBorrowsThenDate(s.Rereads))
 
 	s.TopAuthors = top(authors, 5)
+	s.TopNarrators = top(narrators, 5)
 	s.TopPublisher = top(publishers, 5)
 	s.Libraries = top(libraries, 0)
 
@@ -231,3 +301,5 @@ func top(m map[string]int, n int) []Count {
 	}
 	return out
 }
+
+func round1(f float64) float64 { return float64(int64(f*10+0.5)) / 10 }

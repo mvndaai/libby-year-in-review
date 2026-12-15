@@ -23,11 +23,10 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
   label { font-weight: 600; display: block; margin-bottom: 6px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
-  input[type=url], textarea, select {
+  textarea, select {
     font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
     border-radius: 10px; padding: 10px 12px; min-width: 0;
   }
-  input[type=url] { flex: 1 1 320px; }
   textarea { width: 100%; min-height: 120px; font: 13px/1.4 ui-monospace, monospace; }
   button, .btn {
     font: 600 15px Inter, sans-serif; border: 0; border-radius: 10px; padding: 10px 18px;
@@ -35,9 +34,9 @@
   }
   button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
   button:disabled { opacity: .5; cursor: wait; }
-  details { margin-top: 14px; color: var(--muted); }
-  details[open] { color: var(--fg); }
-  summary { cursor: pointer; }
+  .steps { margin: 0 0 16px; padding-left: 1.3em; color: var(--muted); }
+  .steps li { margin-bottom: 2px; }
+  label.btn.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); margin: 0; display: inline-block; }
   .hint { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
   .status { min-height: 1.5em; margin: 12px 0 0; font-size: 14px; }
   .status.err { color: var(--err); }
@@ -51,38 +50,47 @@
   .stat b { display: block; font: 800 1.6rem Fraunces, Georgia, serif; }
   .stat span { color: var(--muted); font-size: 13px; }
   h2 { font: 700 1.25rem Fraunces, Georgia, serif; margin: 0 0 10px; }
-  ol.books { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-  ol.books li { display: flex; gap: 12px; align-items: center; }
-  ol.books img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; flex: none; background: var(--line); }
+  .toolbar.pick label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; font-size: 14px; }
+  .toolbar.pick select { padding: 6px 8px; }
+  button.small { padding: 6px 12px; font-size: 14px; }
+  ol.books { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+  ol.books li { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px;
+    border: 1px solid transparent; opacity: .55; transition: opacity .15s, background .15s; }
+  ol.books li.on-image { opacity: 1; background: var(--card); border-color: var(--line); }
+  ol.books li.dragging { outline: 2px dashed var(--accent); opacity: .8; }
+  ol.books .handle { cursor: grab; color: var(--muted); font-size: 18px; user-select: none; touch-action: none; }
+  ol.books input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; margin: 0; }
+  ol.books .slot { width: 22px; text-align: right; font: 700 13px Inter, sans-serif; color: var(--accent); flex: none; }
+  ol.books img { width: 42px; height: 56px; object-fit: cover; border-radius: 5px; flex: none; background: var(--line); }
+  ol.books .info { flex: 1; min-width: 0; }
   ol.books a { color: inherit; font-weight: 600; text-decoration: none; }
   ol.books a:hover { text-decoration: underline; }
   ol.books small { display: block; color: var(--muted); }
+  ol.books .moves { display: flex; flex-direction: column; gap: 2px; flex: none; }
+  ol.books button.icon { padding: 0 8px; font-size: 13px; line-height: 22px; background: transparent;
+    color: var(--muted); border: 1px solid var(--line); border-radius: 6px; }
+  ol.books button.icon:hover { color: var(--fg); }
   .badge { font-size: 12px; background: var(--line); border-radius: 99px; padding: 1px 8px; margin-left: 6px; }
 </style>
 </head>
 <body>
 <main>
   <h1>Libby Year in Review</h1>
-  <p class="lede">Make a shareable image of what you read this year, like the yearly recaps other book apps put out.
-    In Libby, open <em>Shelf → Timeline → Actions → Export Timeline → Data (JSON)</em>, then copy the link.</p>
+  <p class="lede">Make a shareable image of what you read this year, like the yearly recaps other book apps put out.</p>
 
   <section class="card">
-    <form id="linkForm">
-      <label for="link">Libby timeline JSON link</label>
-      <div class="row">
-        <input id="link" type="url" required placeholder="https://share.libbyapp.com/data/…/libbytimeline-all-all.json">
-        <button id="go" type="submit" disabled>Loading…</button>
-      </div>
-    </form>
-    <details>
-      <summary>Or upload or paste the JSON</summary>
-      <p class="hint">Use this if the link won't download, for example when the app is hosted without its proxy server.</p>
-      <div class="row" style="margin:10px 0">
-        <input id="file" type="file" accept=".json,application/json">
-      </div>
-      <textarea id="paste" placeholder='{"version":1,"timeline":[…]}'></textarea>
-      <div class="row" style="margin-top:8px"><button id="usePaste" class="secondary" type="button">Use pasted JSON</button></div>
-    </details>
+    <ol class="steps">
+      <li>In Libby, open <em>Shelf → Timeline → Actions → Export Timeline → Data (JSON)</em>.</li>
+      <li>Open the link it gives you, then copy all the text (or save the file).</li>
+      <li>Paste or upload it here.</li>
+    </ol>
+    <label for="paste">Libby timeline JSON</label>
+    <textarea id="paste" placeholder='{"version":1,"timeline":[…]}'></textarea>
+    <div class="row" style="margin-top:10px; align-items:center">
+      <button id="usePaste" type="button" disabled>Loading…</button>
+      <span class="hint" style="margin:0">or</span>
+      <label class="btn secondary upload">Upload file<input id="file" type="file" accept=".json,application/json" hidden disabled></label>
+    </div>
     <p id="status" class="status" role="status"></p>
   </section>
 
@@ -99,6 +107,18 @@
       </div>
       <div class="stats" id="stats"></div>
       <h2>Books</h2>
+      <div class="toolbar pick">
+        <label>Order <select id="sort">
+          <option value="recent">Last borrowed or returned</option>
+          <option value="title">Title</option>
+          <option value="author">Author</option>
+          <option value="custom">Custom (drag to reorder)</option>
+        </select></label>
+        <label>Covers on image <select id="count"></select></label>
+        <button id="selectAll" type="button" class="secondary small">Select all</button>
+        <button id="selectNone" type="button" class="secondary small">Select none</button>
+      </div>
+      <p class="hint" id="pickHint" style="margin:-6px 0 12px"></p>
       <ol class="books" id="books"></ol>
     </div>
   </section>
