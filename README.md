@@ -94,15 +94,22 @@ make test       # Go tests, the same tests under TinyGo, and wasm vet
 Any static file server pointed at the repo root works too, after `make build`.
 
 TinyGo makes the wasm about 1 MB (0.4 MB gzipped) instead of 5.3 MB (1.4 MB gzipped)
-with the standard toolchain. Each compiler needs its own `wasm_exec.js`, so the make
-targets always rebuild both files together.
+with the standard toolchain.
+
+`wasm_exec.js`, the glue between the browser and the compiled wasm, must match the exact
+compiler version, so it isn't committed. Each build runs `scripts/wasm-exec-src.sh`,
+which writes `web/wasm_exec_src.js` with the jsDelivr URL for that version
+(`tinygo-org/tinygo@v<version>/targets/wasm_exec.js`, or `golang/go@<version>/lib/wasm/`
+for `build-go`) and an integrity hash of the compiler's own copy. The page loads the
+script from that URL, and the browser refuses it if it doesn't match. Development
+builds of a compiler have no release tag on the CDN, so the script stops with an error.
 
 ## GitHub Pages
-`index.html` is at the repo root, and the built `web/main.wasm` and `web/wasm_exec.js`
+`index.html` is at the repo root, and the built `web/main.wasm` and `web/wasm_exec_src.js`
 are committed, so Pages can serve the repo as-is: **Settings → Pages → Deploy from a
 branch → `main` / (root)**. `.nojekyll` turns off Jekyll processing. After changing Go
-code, run `make build` and commit both `web/main.wasm` and `web/wasm_exec.js` (not a
-`make build-go` build).
+code or upgrading TinyGo, run `make build` and commit both files (not a `make build-go`
+build).
 
 ## Layout
 - `review/` – pure Go: parse the export, pair loans, compute per-year stats (`go test ./...`).
