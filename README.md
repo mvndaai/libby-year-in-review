@@ -43,7 +43,7 @@ of known length it also shows the longest and shortest listen (or read).
 - **Background**: a gradient from the cover colors, one cover blurred (pick which), or a
   gradient between two colors you choose.
 - **Sections**: top authors, top narrators (top publishers in an ebook-only year),
-  longest, shortest, busiest month and fastest finish. Each can be turned off, and you can
+  longest, shortest, busiest month, fastest finish and longest hold wait. Each can be turned off, and you can
   drag them (or focus one and use the arrow keys) to reorder. They fill the space under the
   covers two per row, in that order, and the cover grid grows into the room left by any
   you turn off.
@@ -57,7 +57,10 @@ Top narrators are ranked by hours listened, then by number of books.
 - **Loan length**: each borrow is paired with the next "Returned" event for the same title
   (matched by Libby `titleId`, which every entry has; some lack an ISBN). Borrows with no
   return are assumed to run the full lending period from the export ("21 days"), or until
-  the next borrow of that title. Holds are ignored.
+  the next borrow of that title.
+- **Hold wait**: a borrow that follows a "Placed on hold" event for the same title (with no
+  borrow in between) waited from the latest such hold to the borrow. It counts in the year
+  of the borrow. Holds that never turned into a borrow are ignored.
 - **Narrators and audiobook hours** come from OverDrive's public catalog API
   (`thunder.api.overdrive.com/v2/media/bulk`), which Libby itself uses. The general catalog
   lists no formats (so no running time) for some titles, often ones no longer sold. Those

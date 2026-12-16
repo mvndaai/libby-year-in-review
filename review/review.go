@@ -41,10 +41,12 @@ type Event struct {
 	} `json:"library"`
 }
 
-// Activities in the export that matter here. Holds are ignored.
+// Activities in the export that matter here. A hold only counts toward the
+// wait before the borrow it led to.
 const (
-	Borrowed = "Borrowed"
-	Returned = "Returned"
+	Borrowed   = "Borrowed"
+	Returned   = "Returned"
+	PlacedHold = "Placed on hold"
 )
 
 // Time returns the event time in the local zone.
@@ -144,6 +146,10 @@ type Stats struct {
 	ReturnedLoans int     `json:"returnedLoans"`
 	AvgDaysKept   float64 `json:"avgDaysKept"`
 	Fastest       *Finish `json:"fastest,omitempty"`
+	// Hold waits, from borrows that followed a hold on the same title.
+	HeldLoans   int     `json:"heldLoans"`
+	AvgWaitDays float64 `json:"avgWaitDays"`
+	LongestWait *Finish `json:"longestWait,omitempty"` // Days is the wait
 	// Lengths, counted once per distinct title. Known* say how many titles had
 	// a length available.
 	MinutesListened int  `json:"minutesListened"`
@@ -165,7 +171,7 @@ func (ex *Export) ForYear(year int, now time.Time, dnf map[string]bool) Stats {
 	narratorMinutes := map[string]int{}
 	publishers := map[string]int{}
 	libraries := map[string]int{}
-	var keptDays float64
+	var keptDays, waitDays float64
 
 	for _, l := range ex.Loans(now) {
 		e := l.event
@@ -206,6 +212,13 @@ func (ex *Export) ForYear(year int, now time.Time, dnf map[string]bool) Stats {
 				s.Fastest = &Finish{Title: e.Title.Text, Days: l.Days}
 			}
 		}
+		if l.Held {
+			s.HeldLoans++
+			waitDays += l.WaitDays
+			if s.LongestWait == nil || l.WaitDays > s.LongestWait.Days {
+				s.LongestWait = &Finish{Title: e.Title.Text, Days: l.WaitDays}
+			}
+		}
 		if seen {
 			continue // per-title tallies below count each title once
 		}
@@ -236,6 +249,9 @@ func (ex *Export) ForYear(year int, now time.Time, dnf map[string]bool) Stats {
 	}
 	if s.ReturnedLoans > 0 {
 		s.AvgDaysKept = round1(keptDays / float64(s.ReturnedLoans))
+	}
+	if s.HeldLoans > 0 {
+		s.AvgWaitDays = round1(waitDays / float64(s.HeldLoans))
 	}
 
 	for _, b := range books {

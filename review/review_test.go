@@ -93,6 +93,31 @@ func TestLoans(t *testing.T) {
 	}
 }
 
+func TestHoldWaits(t *testing.T) {
+	ex := export(t,
+		// Hold placed in 2025, borrowed 40 days later in 2026: counts in 2026.
+		ev("1", "A", "X", "audiobook", "Placed on hold", "", ms(2025, 12, 1)),
+		ev("1", "A", "X", "audiobook", "Borrowed", "", ms(2026, 1, 10)),
+		// Re-placed hold: the wait is from the latest one.
+		ev("2", "B", "X", "audiobook", "Placed on hold", "", ms(2026, 2, 1)),
+		ev("2", "B", "X", "audiobook", "Placed on hold", "", ms(2026, 3, 1)),
+		ev("2", "B", "X", "audiobook", "Borrowed", "", ms(2026, 3, 11)),
+		// The second borrow had no hold after the first borrow.
+		ev("2", "B", "X", "audiobook", "Borrowed", "", ms(2026, 6, 1)),
+		// Borrowed straight off the shelf.
+		ev("3", "C", "X", "audiobook", "Borrowed", "", ms(2026, 4, 1)),
+		// Hold still waiting: no borrow to pair with.
+		ev("4", "D", "X", "audiobook", "Placed on hold", "", ms(2026, 5, 1)),
+	)
+	s := ex.ForYear(2026, now, nil)
+	if s.HeldLoans != 2 || s.AvgWaitDays != 25 || s.LongestWait == nil || *s.LongestWait != (Finish{Title: "A", Days: 40}) {
+		t.Fatalf("held=%d avg=%v longest=%+v", s.HeldLoans, s.AvgWaitDays, s.LongestWait)
+	}
+	if got := ex.ForYear(2026, now, map[string]bool{"1": true}); got.LongestWait.Title != "B" || got.HeldLoans != 1 {
+		t.Fatalf("with A DNF: %+v", got.LongestWait)
+	}
+}
+
 func TestLoanPeriod(t *testing.T) {
 	for details, want := range map[string]int{" 21 days ": 21, " 7 day": 7, "": 0, "soon": 0} {
 		if got := LoanPeriod(Event{Activity: Borrowed, Details: details}); got != want {

@@ -27,6 +27,7 @@ const SECTIONS = [
   ["shortest", "Shortest"],
   ["month", "Busiest month"],
   ["fastest", "Fastest finish"],
+  ["wait", "Longest hold wait"],
 ];
 const SECTION_LABELS = Object.fromEntries(SECTIONS);
 let options = { ...OPTION_DEFAULTS };
@@ -260,10 +261,11 @@ function fmtLength(b) {
 }
 
 function loanText(l) {
+  const wait = l.held ? `waited ${fmtDays(l.waitDays)} on hold, ` : "";
   switch (l.status) {
-    case "returned": return `returned after ${fmtDays(l.days)}`;
-    case "active": return `on loan, ${fmtDays(l.days)} so far`;
-    default: return `kept ${fmtDays(l.days)} (loan ran out)`;
+    case "returned": return `${wait}returned after ${fmtDays(l.days)}`;
+    case "active": return `${wait}on loan, ${fmtDays(l.days)} so far`;
+    default: return `${wait}kept ${fmtDays(l.days)} (loan ran out)`;
   }
 }
 
@@ -417,6 +419,10 @@ function renderStats(s) {
   tiles.push(
     [s.topMonth || "—", "busiest month"],
     [s.returnedLoans ? fmtDays(s.avgDaysKept) : "—", s.returnedLoans ? `avg. before returning (${s.returnedLoans} returned)` : "no early returns"],
+  );
+  if (s.longestWait) tiles.push(
+    [fmtDays(s.longestWait.days), `longest hold wait: ${s.longestWait.title}`],
+    [fmtDays(s.avgWaitDays), `avg. hold wait (${s.heldLoans} ${s.heldLoans === 1 ? "hold" : "holds"})`],
   );
   $("stats").replaceChildren(...tiles.map(([v, l]) => el("div", { className: "stat" },
     el("b", { textContent: v }), el("span", { textContent: l }))));
@@ -825,6 +831,7 @@ async function drawImage(s, shown) {
     shortest: ls ? 120 : 0,
     month: 146,
     fastest: 120,
+    wait: s.longestWait ? 120 : 0, // only when a borrow followed a hold
   };
   const cells = options.sections.filter((x) => x.on && heights[x.id]).map((x) => ({ id: x.id, h: heights[x.id] }));
   const rowsOf = [];
@@ -973,6 +980,15 @@ async function drawImage(s, shown) {
       ctx.fillText(fitText(ctx, big, colW, 42, 600, serif), x, y + 58);
       ctx.fillStyle = "rgba(255,255,255,.7)";
       ctx.fillText(fitText(ctx, small, colW, 30, 400, sans), x, y + 106);
+    },
+    wait: (x, y) => {
+      const w = s.longestWait;
+      label("LONGEST WAIT", x, y);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(fitText(ctx, w.title, colW, 42, 600, serif), x, y + 58);
+      ctx.fillStyle = "rgba(255,255,255,.7)";
+      const avg = s.heldLoans > 1 ? ` · avg. ${fmtDays(s.avgWaitDays)}` : "";
+      ctx.fillText(fitText(ctx, `${fmtDays(w.days)} on hold${avg}`, colW, 30, 400, sans), x, y + 106);
     },
   };
   let y = bottomTop;
