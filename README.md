@@ -43,7 +43,7 @@ of known length it also shows the longest and shortest listen (or read).
 - **Background**: a gradient from the cover colors, one cover blurred (pick which), or a
   gradient between two colors you choose.
 - **Sections**: top authors, top narrators (top publishers in an ebook-only year),
-  longest, shortest, busiest month, fastest finish and longest hold wait. Each can be turned off, and you can
+  longest, shortest, busiest month, fastest finish, longest hold wait and retail value. Each can be turned off, and you can
   drag them (or focus one and use the arrow keys) to reorder. They fill the space under the
   covers two per row, in that order, and the cover grid grows into the room left by any
   you turn off.
@@ -70,6 +70,16 @@ Top narrators are ranked by hours listened, then by number of books.
   looked up by ISBN, then by title and author.
 - Hours and pages count each distinct title once per year, and assume you finished it
   (mark it DNF if you didn't).
+- **Retail value** comes from Apple's iTunes Search API (US Apple Books store): ebooks by
+  ISBN, then by title and author; audiobooks by title and author, accepting only a
+  same-title match. The bar at the bottom of the page makes one test request on load (a
+  fixed search, none of your books): green with a "Look up prices" button if the browser
+  can reach Apple (with fetch, or JSONP if there are no CORS headers), red with the error
+  if it can't. Your titles go to Apple only when you press the button. Apple allows about
+  20 requests a minute, so lookups are spaced about 3 seconds apart and saved as they
+  arrive. Every book in the Books list has a price box: type your own price to fill in a
+  book Apple didn't have (shown in red) or to override Apple's; clear it to go back to
+  Apple's price.
 
 All of these APIs allow browser requests, so the app works on static hosting such as
 GitHub Pages.

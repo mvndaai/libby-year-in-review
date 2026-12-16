@@ -97,6 +97,7 @@ func (ex *Export) Years() []int {
 type Book struct {
 	Key       string   `json:"key"` // stable id, see Event.Key
 	TitleID   string   `json:"titleId"`
+	ISBN      string   `json:"isbn,omitempty"`
 	Title     string   `json:"title"`
 	Author    string   `json:"author"`
 	Narrators []string `json:"narrators,omitempty"`
@@ -306,6 +307,7 @@ func (ex *Export) newBook(key string, e Event) *Book {
 	return &Book{
 		Key:       key,
 		TitleID:   e.Title.TitleID,
+		ISBN:      e.ISBN,
 		Title:     e.Title.Text,
 		Author:    e.Author,
 		Narrators: meta.Narrators,

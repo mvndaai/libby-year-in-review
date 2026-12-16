@@ -40,6 +40,16 @@
   .hint { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
   .status { min-height: 1.5em; margin: 12px 0 0; font-size: 14px; }
   .status.err { color: var(--err); }
+  .prices { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 14px 16px; border-radius: 14px;
+    border: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+  .prices .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
+  .prices .prices-text { flex: 1; min-width: 12em; }
+  .prices small { display: block; color: var(--muted); }
+  .prices.ok { border-color: #2e9d57; background: color-mix(in srgb, #2e9d57 10%, var(--card)); }
+  .prices.ok .dot { background: #2e9d57; }
+  .prices.ok button { background: #2e9d57; color: #fff; }
+  .prices.bad { border-color: var(--err); background: color-mix(in srgb, var(--err) 10%, var(--card)); }
+  .prices.bad .dot { background: var(--err); }
   #result[hidden] { display: none; }
   #result { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 28px; align-items: start; }
   @media (max-width: 800px) { #result { grid-template-columns: minmax(0, 1fr); } }
@@ -96,6 +106,13 @@
   ol.books a:hover { text-decoration: underline; }
   ol.books small { display: block; color: var(--muted); }
   ol.books .actions { display: flex; gap: 6px; flex: none; }
+  ol.books .price-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+  ol.books .price-row label { display: inline-flex; align-items: center; gap: 2px; margin: 0; font-weight: 400; }
+  ol.books .price-row input { width: 5.5em; font: inherit; color: inherit; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+  ol.books .price-row.missing { color: var(--err); }
+  ol.books .price-row.missing input { border-color: var(--err); }
+  ol.books .price-row a { font-weight: 400; color: var(--accent); }
   ol.books .toggle-cover { min-width: 84px; }
   .options { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 12px; margin: 20px 0 0;
     display: grid; gap: 10px; min-width: 0; }
@@ -129,7 +146,7 @@
 <body>
 <main>
   <h1>Libby Year in Review</h1>
-  <p class="lede">Make a shareable image of what you read this year, like the yearly recaps other book apps put out.</p>
+  <p class="lede">Make a shareable image of what you read this year.</p>
 
   <section class="card">
     <ol class="steps">
@@ -162,6 +179,15 @@
         <button id="share" type="button" class="secondary" hidden>Share</button>
       </div>
       <div class="stats" id="stats"></div>
+
+      <section id="prices" class="prices checking" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <div class="prices-text">
+          <strong id="pricesTitle">Checking Apple price lookup…</strong>
+          <small id="pricesDetail">Retail prices come from the Apple Books store (US).</small>
+        </div>
+        <button id="pricesGo" type="button" hidden>Look up prices</button>
+      </section>
 
       <fieldset class="options" id="options">
         <legend>Image options</legend>

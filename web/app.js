@@ -28,6 +28,7 @@ const SECTIONS = [
   ["month", "Busiest month"],
   ["fastest", "Fastest finish"],
   ["wait", "Longest hold wait"],
+  ["value", "Retail value (Apple prices)"],
 ];
 const SECTION_LABELS = Object.fromEntries(SECTIONS);
 let options = { ...OPTION_DEFAULTS };
@@ -178,6 +179,9 @@ $("bgCover").addEventListener("change", () => {
 // ---- boot wasm -------------------------------------------------------------
 
 const go = new Go();
+// The page scrolls itself to the results once the timeline loads, so the
+// browser's own scroll restore on refresh would only fight it.
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 window.addEventListener("libby-ready", () => {
   $("usePaste").disabled = false;
   $("usePaste").textContent = "Make my review";
@@ -231,6 +235,8 @@ function loadText(text, restored = false) {
   setStatus("Looking up narrators, audiobook lengths and page counts…");
   $("result").hidden = false;
   showYear(Number(sel.value));
+  // Jump past the import box to the image, on a fresh load and on a refresh.
+  requestAnimationFrame(() => $("result").scrollIntoView({ behavior: restored ? "auto" : "smooth", block: "start" }));
   libby.enrich()
     .then(() => { setStatus(""); refresh(); })
     .catch((e) => setStatus(`Couldn't look up book details: ${e.message}`, true));
@@ -353,6 +359,7 @@ function refresh() {
   renderCovers();
   renderBooks();
   renderDNF();
+  updatePriceBar();
   scheduleDraw();
 }
 
@@ -424,6 +431,8 @@ function renderStats(s) {
     [fmtDays(s.longestWait.days), `longest hold wait: ${s.longestWait.title}`],
     [fmtDays(s.avgWaitDays), `avg. hold wait (${s.heldLoans} ${s.heldLoans === 1 ? "hold" : "holds"})`],
   );
+  const p = priceTotals(s.books);
+  if (p.known) tiles.push([money(p.total, p.currency), `retail value (${p.known} of ${s.books.length} priced)`]);
   $("stats").replaceChildren(...tiles.map(([v, l]) => el("div", { className: "stat" },
     el("b", { textContent: v }), el("span", { textContent: l }))));
 }
@@ -532,15 +541,44 @@ function bookRow(b, actions) {
   const title = el("div", { className: "title" },
     el("a", { href: b.url, target: "_blank", rel: "noopener", textContent: b.title }));
   if (b.borrows > 1) title.append(el("span", { className: "badge", textContent: `×${b.borrows}` }));
+  const info = el("div", { className: "info" },
+    title,
+    el("small", { textContent: `${who.join(" · ")} · ${meta}` }),
+    el("small", { textContent: b.loans.map(loanText).join("; ") }));
+  if (b.titleId) info.append(priceRow(b));
   const li = el("li", {},
     el("img", { src: b.coverUrl, alt: "", loading: "lazy" }),
-    el("div", { className: "info" },
-      title,
-      el("small", { textContent: `${who.join(" · ")} · ${meta}` }),
-      el("small", { textContent: b.loans.map(loanText).join("; ") })),
+    info,
     el("div", { className: "actions" }, ...actions));
   li.dataset.key = b.key;
   return li;
+}
+
+// priceRow is a price box for one book: your own price, which overrides
+// Apple's. Clearing it goes back to Apple's price.
+function priceRow(b) {
+  const apple = prices[b.titleId];
+  const own = ownPrices[b.titleId];
+  const input = el("input", { type: "number", min: 0, step: 0.01, inputMode: "decimal",
+    value: own ?? "", placeholder: apple && !apple.none ? apple.price.toFixed(2) : "0.00" });
+  input.setAttribute("aria-label", `Price for ${b.title}`);
+  input.addEventListener("change", () => {
+    const v = parseFloat(input.value);
+    if (input.value.trim() === "" || !(v >= 0)) delete ownPrices[b.titleId];
+    else ownPrices[b.titleId] = Math.round(v * 100) / 100;
+    store.set("libby-own-prices", ownPrices);
+    pricesChanged();
+  });
+  const note = own != null ? (apple && !apple.none ? `your price (Apple: ${money(apple.price, apple.currency, true)})` : "your price")
+    : !apple ? "not looked up yet"
+    : apple.none ? "not found on Apple, add your own"
+    : "Apple price, type to change";
+  const row = el("small", { className: `price-row${own == null && apple?.none ? " missing" : ""}` },
+    el("label", {}, "$", input), ` ${note}`);
+  if (apple && !apple.none && apple.url && own == null) {
+    row.append(" · ", el("a", { href: apple.url, target: "_blank", rel: "noopener", textContent: "view" }));
+  }
+  return row;
 }
 
 function matches(b, q) {
@@ -832,6 +870,7 @@ async function drawImage(s, shown) {
     month: 146,
     fastest: 120,
     wait: s.longestWait ? 120 : 0, // only when a borrow followed a hold
+    value: priceTotals(books).known ? 120 : 0, // only once prices are looked up
   };
   const cells = options.sections.filter((x) => x.on && heights[x.id]).map((x) => ({ id: x.id, h: heights[x.id] }));
   const rowsOf = [];
@@ -990,6 +1029,15 @@ async function drawImage(s, shown) {
       const avg = s.heldLoans > 1 ? ` · avg. ${fmtDays(s.avgWaitDays)}` : "";
       ctx.fillText(fitText(ctx, `${fmtDays(w.days)} on hold${avg}`, colW, 30, 400, sans), x, y + 106);
     },
+    value: (x, y) => {
+      const p = priceTotals(books);
+      label("RETAIL VALUE", x, y);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(fitText(ctx, money(p.total, p.currency), colW, 42, 600, serif), x, y + 58);
+      ctx.fillStyle = "rgba(255,255,255,.7)";
+      const part = p.known < books.length ? ` · ${p.known} of ${books.length} priced` : "";
+      ctx.fillText(fitText(ctx, `saved by borrowing${part}`, colW, 30, 400, sans), x, y + 106);
+    },
   };
   let y = bottomTop;
   for (const row of rowsOf) {
@@ -1003,6 +1051,196 @@ async function drawImage(s, shown) {
   if (options.library && s.libraries?.length) foot.push(s.libraries[0].name);
   ctx.fillText(fitText(ctx, foot.join(" · "), W - 2 * M, 24, 400, sans), M, H - 40);
 }
+
+// ---- retail prices (Apple's iTunes Search API) -----------------------------
+// Prices come from the US Apple Books store: ebooks by ISBN, then by title and
+// author; audiobooks by title and author. The page first makes one test request
+// (a fixed search, none of your books) to see whether the browser can reach
+// the API at all: with fetch if Apple sends CORS headers, else with JSONP.
+// Books are only sent to Apple when you press the button.
+
+const APPLE = "https://itunes.apple.com/";
+const APPLE_GAP_MS = 3200; // Apple allows roughly 20 requests a minute
+let prices = store.get("libby-prices") || {}; // titleId -> {price, currency, name, url} | {none: true}
+let ownPrices = store.get("libby-own-prices") || {}; // titleId -> number you typed; overrides Apple
+let appleVia = null; // "fetch" | "jsonp" once the check passes
+let appleError = "";
+let priceRun = null; // {stop} while looking up
+let lastApple = 0;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let jsonpSeq = 0;
+function jsonp(url, timeout = 12000) {
+  return new Promise((resolve, reject) => {
+    const cb = `__apple${++jsonpSeq}`;
+    const script = document.createElement("script");
+    const done = (fn, v) => {
+      clearTimeout(timer);
+      window[cb] = () => {}; // a late reply after a timeout is ignored
+      script.remove();
+      fn(v);
+    };
+    const timer = setTimeout(() => done(reject, new Error("timed out")), timeout);
+    window[cb] = (data) => done(resolve, data);
+    script.onerror = () => done(reject, new Error("request blocked or failed"));
+    script.src = `${url}&callback=${cb}`;
+    document.head.append(script);
+  });
+}
+
+async function appleGet(path) {
+  const wait = lastApple + APPLE_GAP_MS - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastApple = Date.now();
+  const url = APPLE + path;
+  if (appleVia === "jsonp") return jsonp(url);
+  const r = await fetch(url);
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+  return r.json();
+}
+
+async function checkApple() {
+  const errors = [];
+  for (const via of ["fetch", "jsonp"]) {
+    appleVia = via;
+    lastApple = 0;
+    try {
+      const data = await appleGet("search?term=pride+and+prejudice&media=ebook&entity=ebook&limit=1&country=US");
+      if (!Array.isArray(data?.results)) throw new Error("unexpected response");
+      appleError = "";
+      return updatePriceBar();
+    } catch (e) {
+      errors.push(`${via}: ${e.message}`);
+    }
+  }
+  appleVia = null;
+  appleError = errors.join("; ");
+  updatePriceBar();
+}
+
+const normTitle = (t) => (t || "").toLowerCase()
+  .replace(/\s*[:(\[].*$/, "") // drop subtitles and "(Unabridged)"
+  .replace(/^(the|a|an)\s+/, "")
+  .replace(/[^a-z0-9]+/g, " ").trim();
+
+// lookupPrice finds a book's Apple price. Search matches must have the same
+// title (ignoring subtitles), so a near miss is left unpriced, not mispriced.
+async function lookupPrice(b) {
+  const media = b.format === "audiobook" ? "audiobook" : "ebook";
+  const want = normTitle(b.title);
+  const priceOf = (r) => r.collectionPrice ?? r.price;
+  let hits = [];
+  if (media === "ebook" && b.isbn) {
+    hits = ((await appleGet(`lookup?isbn=${encodeURIComponent(b.isbn)}&country=US`)).results || [])
+      .filter((r) => typeof priceOf(r) === "number");
+  }
+  if (!hits.length) {
+    const author = (b.author || "").split(",")[0].trim();
+    const term = encodeURIComponent(`${b.title.replace(/\s*[:(].*$/, "")} ${author}`.trim());
+    hits = ((await appleGet(`search?term=${term}&media=${media}&entity=${media}&limit=10&country=US`)).results || [])
+      .filter((r) => {
+        const n = normTitle(r.collectionName || r.trackName);
+        return n && typeof priceOf(r) === "number" && (n === want || n.startsWith(want + " ") || want.startsWith(n + " "));
+      });
+  }
+  const r = hits[0];
+  if (!r) return { none: true };
+  return { price: priceOf(r), currency: r.currency || "USD", name: r.collectionName || r.trackName, url: r.collectionViewUrl || r.trackViewUrl };
+}
+
+function priceTotals(books) {
+  let total = 0, known = 0, currency = "USD";
+  for (const b of books) {
+    const own = ownPrices[b.titleId];
+    const p = prices[b.titleId];
+    if (own != null) { total += own; known++; }
+    else if (p && !p.none) { total += p.price; known++; currency = p.currency || currency; }
+  }
+  return { total, known, currency };
+}
+
+// Books with no price from Apple and none of your own.
+const missingPrices = () => (stats?.books || [])
+  .filter((b) => b.titleId && prices[b.titleId]?.none && ownPrices[b.titleId] == null);
+
+function money(n, currency = "USD", cents = false) {
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: cents ? 2 : 0 }).format(n);
+  } catch {
+    return `$${Math.round(n)}`;
+  }
+}
+
+const unpriced = () => (stats?.books || []).filter((b) => b.titleId && !prices[b.titleId]);
+
+function updatePriceBar(progress) {
+  const bar = $("prices"), go = $("pricesGo");
+  bar.classList.remove("checking", "ok", "bad");
+  if (appleError) {
+    bar.classList.add("bad");
+    $("pricesTitle").textContent = "Apple price lookup isn't working here";
+    $("pricesDetail").textContent = `The browser couldn't reach Apple's search API (${appleError}).`;
+    go.hidden = true;
+    return;
+  }
+  if (!appleVia) {
+    bar.classList.add("checking");
+    go.hidden = true;
+    return;
+  }
+  bar.classList.add("ok");
+  const books = stats?.books || [];
+  const p = priceTotals(books);
+  const todo = unpriced().length;
+  $("pricesTitle").textContent = progress
+    || (p.known ? `About ${money(p.total, p.currency)} at retail for ${stats.year}` : "Apple price lookup works");
+  const mins = Math.max(1, Math.ceil((todo * APPLE_GAP_MS * 1.2) / 60000));
+  const missing = missingPrices();
+  $("pricesDetail").textContent = !stats ? `Connected (${appleVia}). Load your timeline to look up prices.`
+    : priceRun ? `Apple allows about 20 lookups a minute. Prices are saved as they come in.`
+    : todo ? `${p.known} of ${books.length} priced. Looking up ${todo} more sends their titles to Apple and takes about ${mins} min.`
+    : missing.length ? `${p.known} of ${books.length} priced. Not found on Apple: ${missing.map((b) => b.title).join(", ")}. `
+      + `Add your own price in the Books list below.`
+    : `${p.known} of ${books.length} books priced. Type in the Books list to change any price.`;
+  go.hidden = !stats || (!todo && !priceRun);
+  go.textContent = priceRun ? "Stop" : p.known ? `Look up ${todo} more` : "Look up prices";
+}
+
+function pricesChanged() {
+  renderStats(stats);
+  renderBooks();
+  scheduleDraw();
+}
+
+$("pricesGo").addEventListener("click", async () => {
+  if (priceRun) { priceRun.stop = true; return; }
+  const run = priceRun = { stop: false };
+  const todo = unpriced();
+  let done = 0, failures = 0;
+  for (const b of todo) {
+    if (run.stop || pick.year !== stats.year) break;
+    updatePriceBar(`Looking up prices… ${done} of ${todo.length}`);
+    try {
+      prices[b.titleId] = await lookupPrice(b);
+      store.set("libby-prices", prices);
+      failures = 0;
+      pricesChanged();
+    } catch (e) {
+      // A 403/429 (or repeated JSONP failures) means Apple is throttling us.
+      if (e.status === 403 || e.status === 429 || ++failures >= 3) {
+        priceRun = null;
+        updatePriceBar(`Apple stopped answering after ${done} lookups (${e.message}). Try again in a minute.`);
+        return;
+      }
+    }
+    done++;
+  }
+  priceRun = null;
+  updatePriceBar();
+});
+
+checkApple();
 
 // ---- export ----------------------------------------------------------------
 
