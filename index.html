@@ -40,6 +40,13 @@
   .hint { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
   .status { min-height: 1.5em; margin: 12px 0 0; font-size: 14px; }
   .status.err { color: var(--err); }
+  .thanks { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+  .thanks h2 { font: 600 18px/1.3 Fraunces, Georgia, serif; color: var(--fg); margin: 0 0 6px; }
+  .thanks p { margin: 0 0 8px; max-width: 70ch; }
+  .thanks ul { margin: 0 0 12px; padding-left: 1.2em; max-width: 70ch; }
+  .thanks li { margin-bottom: 4px; }
+  .thanks a { color: var(--accent); }
+  .thanks .fine { font-size: 13px; }
   .prices { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 14px 16px; border-radius: 14px;
     border: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
   .prices .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
@@ -266,6 +273,29 @@
       </section>
     </div>
   </section>
+
+  <footer class="thanks">
+    <h2>Thank you</h2>
+    <p>This page is built on the generosity of services that let anyone use their data and tools:</p>
+    <ul>
+      <li><a href="https://libbyapp.com" target="_blank" rel="noopener">Libby</a> and
+        <a href="https://www.overdrive.com" target="_blank" rel="noopener">OverDrive</a>, for the timeline export,
+        the book covers, and the catalog that gives narrators and audiobook lengths. And thanks to the public
+        libraries that lend all these books for free.</li>
+      <li><a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a> from the Internet Archive,
+        for ebook page counts.</li>
+      <li><a href="https://performance-partners.apple.com/search-api" target="_blank" rel="noopener">Apple's iTunes Search API</a>,
+        for retail prices.</li>
+      <li><a href="https://fonts.google.com" target="_blank" rel="noopener">Google Fonts</a>, for
+        <a href="https://fonts.google.com/specimen/Fraunces" target="_blank" rel="noopener">Fraunces</a> and
+        <a href="https://fonts.google.com/specimen/Inter" target="_blank" rel="noopener">Inter</a>.</li>
+      <li><a href="https://go.dev" target="_blank" rel="noopener">Go</a> and WebAssembly, which run the numbers right in your browser,
+        and <a href="https://pages.github.com" target="_blank" rel="noopener">GitHub Pages</a> for hosting.</li>
+    </ul>
+    <p class="fine">Not affiliated with or endorsed by Libby, OverDrive, Apple or the Internet Archive. Your timeline stays in
+      your browser; book titles are sent only to look up details and prices.
+      <a href="https://github.com/mvndaai/libby-year-in-review" target="_blank" rel="noopener">Source on GitHub</a>.</p>
+  </footer>
 </main>
 <script src="web/wasm_exec.js"></script>
 <script src="web/app.js"></script>
