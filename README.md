@@ -85,24 +85,16 @@ All of these APIs allow browser requests, so the app works on static hosting suc
 GitHub Pages.
 
 ## Run locally
-Needs [TinyGo](https://tinygo.org) (`brew install tinygo`).
 ```sh
-make serve      # builds web/main.wasm with TinyGo and serves the repo root at http://localhost:8080
-make serve-go   # same with the standard Go toolchain: readable panics for debugging
-make test       # Go tests, the same tests under TinyGo, and wasm vet
+make serve   # builds web/main.wasm and serves the repo root at http://localhost:8080
 ```
 Any static file server pointed at the repo root works too, after `make build`.
-
-TinyGo makes the wasm about 1 MB (0.4 MB gzipped) instead of 5.3 MB (1.4 MB gzipped)
-with the standard toolchain. Each compiler needs its own `wasm_exec.js`, so the make
-targets always rebuild both files together.
 
 ## GitHub Pages
 `index.html` is at the repo root, and the built `web/main.wasm` and `web/wasm_exec.js`
 are committed, so Pages can serve the repo as-is: **Settings → Pages → Deploy from a
 branch → `main` / (root)**. `.nojekyll` turns off Jekyll processing. After changing Go
-code, run `make build` and commit both `web/main.wasm` and `web/wasm_exec.js` (not a
-`make build-go` build).
+code, run `make build` and commit the new `web/main.wasm`.
 
 ## Layout
 - `review/` – pure Go: parse the export, pair loans, compute per-year stats (`go test ./...`).
