@@ -112,8 +112,9 @@ type Book struct {
 
 // Count is a name with a tally.
 type Count struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
+	Name    string `json:"name"`
+	Count   int    `json:"count"`
+	Minutes int    `json:"minutes,omitempty"` // narrators: total audiobook length
 }
 
 // Finish is a book that was returned, with how long it was kept.
@@ -161,6 +162,7 @@ func (ex *Export) ForYear(year int, now time.Time, dnf map[string]bool) Stats {
 	dnfBooks := map[string]*Book{}
 	authors := map[string]int{}
 	narrators := map[string]int{}
+	narratorMinutes := map[string]int{}
 	publishers := map[string]int{}
 	libraries := map[string]int{}
 	var keptDays float64
@@ -212,6 +214,7 @@ func (ex *Export) ForYear(year int, now time.Time, dnf map[string]bool) Stats {
 			s.Audiobooks++
 			for _, n := range b.Narrators {
 				narrators[n]++
+				narratorMinutes[n] += b.Minutes // a co-narrated book counts fully for each
 			}
 			if b.Minutes > 0 {
 				s.MinutesListened += b.Minutes
@@ -256,9 +259,18 @@ func (ex *Export) ForYear(year int, now time.Time, dnf map[string]bool) Stats {
 	sort.Slice(s.Rereads, byBorrowsThenDate(s.Rereads))
 	sort.Slice(s.DNF, func(i, j int) bool { return s.DNF[i].Last > s.DNF[j].Last })
 
-	s.TopAuthors = top(authors, 5)
-	s.TopNarrators = top(narrators, 5)
-	s.TopPublisher = top(publishers, 5)
+	s.TopAuthors = top(authors, TopN)
+	// Narrators rank by time listened (then books), since one long series
+	// narrator can outweigh several short books.
+	s.TopNarrators = top(narrators, 0)
+	for i := range s.TopNarrators {
+		s.TopNarrators[i].Minutes = narratorMinutes[s.TopNarrators[i].Name]
+	}
+	sort.SliceStable(s.TopNarrators, func(i, j int) bool { return s.TopNarrators[i].Minutes > s.TopNarrators[j].Minutes })
+	if len(s.TopNarrators) > TopN {
+		s.TopNarrators = s.TopNarrators[:TopN]
+	}
+	s.TopPublisher = top(publishers, TopN)
 	s.Libraries = top(libraries, 0)
 
 	best := -1
@@ -303,10 +315,13 @@ func SplitAuthors(s string) []string {
 }
 
 // top returns the n highest counts (all when n <= 0), ties broken by name.
+// TopN is how many top authors, narrators and publishers Stats lists.
+const TopN = 10
+
 func top(m map[string]int, n int) []Count {
 	out := make([]Count, 0, len(m))
 	for k, v := range m {
-		out = append(out, Count{k, v})
+		out = append(out, Count{Name: k, Count: v})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Count != out[j].Count {

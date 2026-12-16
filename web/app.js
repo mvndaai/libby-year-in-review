@@ -11,8 +11,29 @@ const MAX_COVERS = 40;
 const DEFAULT_COVERS = 20;
 
 let stats = null;
+// Image options, shared by every year. Borrows and library are off by default:
+// a library name can give away where someone lives.
+const OPTION_DEFAULTS = {
+  tagline: "auto", taglineText: "", topN: "3",
+  bg: "auto", bg1: "#6b2d5c", bg2: "#0d0b10",
+  authorCounts: true, narratorHours: true,
+  borrows: false, library: false,
+};
+// SECTIONS are the stat blocks under the covers, in their default order.
+const SECTIONS = [
+  ["authors", "Top authors"],
+  ["narrators", "Top narrators (publishers for ebooks)"],
+  ["longest", "Longest"],
+  ["shortest", "Shortest"],
+  ["month", "Busiest month"],
+  ["fastest", "Fastest finish"],
+];
+const SECTION_LABELS = Object.fromEntries(SECTIONS);
+let options = { ...OPTION_DEFAULTS };
 // pick is the per-year state:
-// { year, sort: "recent"|"title"|"author", covers: [key] (image order), count: "all"|number, dnf: [key] }
+// { year, sort: "recent"|"title"|"author", covers: [key] (image order), count: "all"|number,
+//   dnf: [key], square: [key] (covers whose square art was squeezed to 3:4 and should be un-squished),
+//   bgCover: key ("" = first cover on the image) }
 let pick = null;
 
 // ---- storage ---------------------------------------------------------------
@@ -31,6 +52,128 @@ const store = {
   },
 };
 
+options = { ...OPTION_DEFAULTS, ...(store.get("libby-options") || {}) };
+options.sections = normalizeSections(options);
+for (const old of ["longestShortest", "longest", "shortest", "busiestMonth", "fastestFinish"]) delete options[old];
+
+// normalizeSections returns [{id, on}] for every section: the saved order,
+// then any missing ones. Older saves had one checkbox per section instead.
+function normalizeSections(saved) {
+  const off = new Set();
+  if (saved.longestShortest === false) off.add("longest").add("shortest");
+  if (saved.longest === false) off.add("longest");
+  if (saved.shortest === false) off.add("shortest");
+  if (saved.busiestMonth === false) off.add("month");
+  if (saved.fastestFinish === false) off.add("fastest");
+  const list = (Array.isArray(saved.sections) ? saved.sections : [])
+    .filter((x) => x && x.id in SECTION_LABELS)
+    .map((x) => ({ id: x.id, on: x.on !== false }));
+  for (const [id] of SECTIONS) if (!list.some((x) => x.id === id)) list.push({ id, on: !off.has(id) });
+  return list;
+}
+
+function saveOptions() {
+  store.set("libby-options", options);
+  if (stats) scheduleDraw();
+}
+
+// renderSections draws the reorderable list of image sections.
+function renderSections() {
+  $("sections").replaceChildren(...options.sections.map((sec, i) => {
+    const box = el("input", { type: "checkbox", checked: sec.on });
+    box.addEventListener("change", () => { sec.on = box.checked; saveOptions(); });
+    const li = el("li", { tabIndex: 0, title: "Drag, or focus and use the arrow keys, to move." },
+      el("span", { className: "handle", textContent: "⠿", ariaHidden: "true" }),
+      el("label", {}, box, ` ${SECTION_LABELS[sec.id]}`),
+      el("span", { className: "pos", textContent: i + 1 }));
+    li.dataset.id = sec.id;
+    return li;
+  }));
+}
+
+function setSectionOrder(ids) {
+  const byId = new Map(options.sections.map((x) => [x.id, x]));
+  options.sections = ids.map((id) => byId.get(id)).filter(Boolean);
+  renderSections();
+  saveOptions();
+}
+
+// Same pointer drag as the cover arranger, but vertical.
+let secDrag = null;
+$("sections").addEventListener("pointerdown", (e) => {
+  const li = e.target.closest("li");
+  if (!li || e.target.closest("input, label") || e.button !== 0) return;
+  secDrag = { li, x: e.clientX, y: e.clientY, active: false };
+  li.setPointerCapture(e.pointerId);
+});
+$("sections").addEventListener("pointermove", (e) => {
+  if (!secDrag) return;
+  if (!secDrag.active) {
+    if (Math.hypot(e.clientX - secDrag.x, e.clientY - secDrag.y) < 6) return;
+    secDrag.active = true;
+    secDrag.li.classList.add("dragging");
+  }
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("#sections li");
+  if (!over || over === secDrag.li) return;
+  const items = [...$("sections").children];
+  if (items.indexOf(over) > items.indexOf(secDrag.li)) over.after(secDrag.li); else over.before(secDrag.li);
+});
+function endSectionDrag() {
+  if (!secDrag) return;
+  const { li, active } = secDrag;
+  secDrag = null;
+  li.classList.remove("dragging");
+  if (active) setSectionOrder([...$("sections").children].map((x) => x.dataset.id));
+}
+$("sections").addEventListener("pointerup", endSectionDrag);
+$("sections").addEventListener("pointercancel", endSectionDrag);
+$("sections").addEventListener("keydown", (e) => {
+  const li = e.target.closest("li");
+  if (!li || e.target !== li) return;
+  const delta = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+  if (!delta) return;
+  e.preventDefault();
+  const ids = options.sections.map((x) => x.id);
+  const i = ids.indexOf(li.dataset.id), j = i + delta;
+  if (j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  setSectionOrder(ids);
+  $("sections").querySelector(`[data-id="${ids[j]}"]`)?.focus();
+});
+renderSections();
+for (const name of Object.keys(OPTION_DEFAULTS)) {
+  const input = document.querySelector(`#options [name="${name}"]`);
+  if (!input) continue;
+  const isBox = input.type === "checkbox";
+  if (isBox) input.checked = !!options[name];
+  else {
+    input.value = String(options[name]);
+    if (input.tagName === "SELECT" && input.selectedIndex < 0) input.value = String(OPTION_DEFAULTS[name]);
+    options[name] = input.value;
+  }
+  input.addEventListener(isBox || input.tagName === "SELECT" ? "change" : "input", () => {
+    options[name] = isBox ? input.checked : input.value;
+    store.set("libby-options", options);
+    syncOptionInputs();
+    if (stats) scheduleDraw();
+  });
+}
+
+// syncOptionInputs shows only the inputs the chosen tagline and background need.
+function syncOptionInputs() {
+  const custom = document.querySelector('#options [name="taglineText"]');
+  custom.hidden = options.tagline !== "custom";
+  $("bgCover").hidden = options.bg !== "cover";
+  document.querySelector("#options .colors").hidden = options.bg !== "custom";
+}
+syncOptionInputs();
+
+$("bgCover").addEventListener("change", () => {
+  pick.bgCover = $("bgCover").value;
+  savePick();
+  scheduleDraw();
+});
+
 // ---- boot wasm -------------------------------------------------------------
 
 const go = new Go();
@@ -41,7 +184,7 @@ window.addEventListener("libby-ready", () => {
   const saved = store.get("libby-export");
   if (typeof saved === "string" && saved) loadText(saved, true);
 });
-WebAssembly.instantiateStreaming(fetch("main.wasm"), go.importObject)
+WebAssembly.instantiateStreaming(fetch("web/main.wasm"), go.importObject)
   .then((r) => go.run(r.instance))
   .catch((e) => setStatus("Could not start the app: " + e.message, true));
 
@@ -126,6 +269,17 @@ function loanText(l) {
 
 const hours = (min) => Math.round(min / 60);
 
+// extremes returns the longest and shortest books by minutes (audiobooks) or
+// pages (ebooks), counting only books whose length is known. Null if fewer than two.
+function extremes(books, field) {
+  const known = books.filter((b) => b[field] > 0);
+  if (known.length < 2) return null;
+  const sorted = [...known].sort((a, b) => b[field] - a[field]);
+  return { longest: sorted[0], shortest: sorted[sorted.length - 1] };
+}
+
+const fmtMinutes = (m) => fmtLength({ minutes: m });
+
 function el(tag, props = {}, ...children) {
   const e = Object.assign(document.createElement(tag), props);
   e.append(...children);
@@ -172,6 +326,8 @@ function showYear(year) {
     covers: Array.isArray(saved?.covers) ? saved.covers : null,
     count: saved?.count ?? "all",
     dnf: Array.isArray(saved?.dnf) ? saved.dnf : [],
+    square: Array.isArray(saved?.square) ? saved.square : [],
+    bgCover: typeof saved?.bgCover === "string" ? saved.bgCover : "",
   };
   $("sort").value = pick.sort;
   $("search").value = "";
@@ -188,8 +344,10 @@ function refresh() {
   pick.dnf = pick.dnf.filter((k) => keys.has(k) || stats.dnf.some((b) => b.key === k));
   pick.covers = pick.covers ? pick.covers.filter((k) => keys.has(k)) : defaultCovers(stats.books);
   if (pick.count !== "all" && !(pick.count >= 1)) pick.count = "all";
+  if (pick.bgCover && !keys.has(pick.bgCover)) pick.bgCover = "";
   savePick();
   renderStats(stats);
+  renderBgCovers();
   renderCovers();
   renderBooks();
   renderDNF();
@@ -213,6 +371,11 @@ function setCovers(covers) {
   scheduleDraw();
 }
 
+function toggleSquare(key) {
+  pick.square = pick.square.includes(key) ? pick.square.filter((k) => k !== key) : [...pick.square, key];
+  setCovers(pick.covers);
+}
+
 function toggleCover(key) {
   setCovers(pick.covers.includes(key) ? pick.covers.filter((k) => k !== key) : [...pick.covers, key]);
 }
@@ -223,18 +386,34 @@ function setDNF(key, on) {
   refresh();
 }
 
+// renderBgCovers fills the background-cover picker with the year's books.
+function renderBgCovers() {
+  const sel = $("bgCover");
+  sel.replaceChildren(new Option("First cover on the image", ""),
+    ...sortBooks(stats.books, "title").filter((b) => b.coverUrl).map((b) => new Option(b.title, b.key)));
+  sel.value = pick.bgCover;
+}
+
+// bgBook is the cover the "one cover, blurred" background uses.
+function bgBook(shown) {
+  return (pick.bgCover && bookMap().get(pick.bgCover)) || shown[0] || stats.books[0];
+}
+
 // ---- stats tiles -----------------------------------------------------------
 
 function renderStats(s) {
-  const tiles = [
-    [s.books.length, "titles borrowed"],
-    [s.audiobooks, "audiobooks"],
-    [s.ebooks, "ebooks"],
-  ];
+  const tiles = [[s.books.length, "titles borrowed"]];
+  if (s.audiobooks && s.ebooks) tiles.push([s.audiobooks, "audiobooks"], [s.ebooks, "ebooks"]);
   if (s.audiobooks) tiles.push([s.metaReady ? nf.format(hours(s.minutesListened)) : "…",
     `hours listened${s.metaReady && s.knownMinutes < s.audiobooks ? ` (${s.knownMinutes} of ${s.audiobooks} known)` : ""}`]);
   if (s.ebooks) tiles.push([s.metaReady ? nf.format(s.pagesRead) : "…",
     `pages read${s.metaReady && s.knownPages < s.ebooks ? ` (${s.knownPages} of ${s.ebooks} known)` : ""}`]);
+  for (const [field, kind] of [["minutes", "listen"], ["pages", "read"]]) {
+    const x = extremes(s.books, field);
+    if (!x) continue;
+    const len = (b) => (field === "minutes" ? fmtMinutes(b.minutes) : `${nf.format(b.pages)} pp`);
+    tiles.push([len(x.longest), `longest ${kind}: ${x.longest.title}`], [len(x.shortest), `shortest ${kind}: ${x.shortest.title}`]);
+  }
   tiles.push(
     [s.topMonth || "—", "busiest month"],
     [s.returnedLoans ? fmtDays(s.avgDaysKept) : "—", s.returnedLoans ? `avg. before returning (${s.returnedLoans} returned)` : "no early returns"],
@@ -267,7 +446,16 @@ function renderCovers() {
     const remove = el("button", { type: "button", className: "remove", textContent: "×" });
     remove.setAttribute("aria-label", `Remove ${b.title} from the image`);
     remove.addEventListener("click", () => toggleCover(key));
-    li.append(el("img", { src: b.coverUrl, alt: b.title, draggable: false }), el("span", { className: "num", textContent: i + 1 }), remove);
+    const square = pick.square.includes(key);
+    li.classList.toggle("square", square);
+    li.style.backgroundColor = b.color || "";
+    li.style.setProperty("--cover", `url("${b.coverUrl.replace(/"/g, "%22")}")`); // used by .square
+    const fix = el("button", { type: "button", className: "fix", textContent: "1:1" });
+    fix.title = square ? "Showing as square art. Click to undo" : "Looks squished? Show it as square art";
+    fix.setAttribute("aria-label", `Fix squished cover for ${b.title}`);
+    fix.setAttribute("aria-pressed", String(square));
+    fix.addEventListener("click", () => toggleSquare(key));
+    li.append(el("img", { src: b.coverUrl, alt: b.title, draggable: false }), el("span", { className: "num", textContent: i + 1 }), remove, fix);
     return li;
   }));
   const shown = Math.min(pick.covers.length, limit);
@@ -472,6 +660,55 @@ function scheduleDraw() {
   drawTimer = setTimeout(() => drawImage(stats, coverBooks()), 60);
 }
 
+// blurredCover paints img over the whole canvas, heavily blurred. It shrinks
+// the image to a few pixels and scales it back up, which blurs the same in
+// every browser (canvas filter support varies).
+function blurredCover(ctx, img) {
+  const steps = [[9, 16], [36, 64]];
+  let src = img;
+  for (const [w, h] of steps) {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const cx = c.getContext("2d");
+    cx.imageSmoothingQuality = "high";
+    // cover-fit the source into this step's portrait shape
+    const sw = src.width, sh = src.height, sc = Math.max(w / sw, h / sh);
+    cx.drawImage(src, (w - sw * sc) / 2, (h - sh * sc) / 2, sw * sc, sh * sc);
+    src = c;
+  }
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(src, 0, 0, W, H);
+}
+
+// booksPerMonth averages over the months so far when the year isn't over.
+function booksPerMonth(s) {
+  const now = new Date();
+  const months = now.getFullYear() === s.year ? now.getMonth() + 1 : 12;
+  return Math.round((s.books.length / months) * 10) / 10;
+}
+
+// tagline is the line under the headline word, as chosen in the options.
+// Choices that don't fit the year (no listening time, say) fall back to automatic.
+function tagline(s, mode, plural) {
+  const days = Math.round(s.minutesListened / 1440);
+  const h = hours(s.minutesListened);
+  const authors = new Set(s.books.flatMap((b) => (b.author || "").split(",").map((a) => a.trim()).filter(Boolean))).size;
+  const lines = {
+    nonstop: days >= 1 ? `${days} ${plural(days, "day")} of nonstop listening` : "",
+    formats: [s.audiobooks && `${s.audiobooks} ${plural(s.audiobooks, "audiobook")}`,
+      s.ebooks && `${s.ebooks} ${plural(s.ebooks, "ebook")}`].filter(Boolean).join(" · "),
+    hours: h ? `${nf.format(h)} ${plural(h, "hour")} of listening` : "",
+    authors: authors ? `by ${authors} ${plural(authors, "author")}` : "",
+    perMonth: `${booksPerMonth(s)} ${booksPerMonth(s) === 1 ? "book" : "books"} a month`,
+    custom: options.taglineText.trim(),
+    none: "",
+  };
+  if (options.tagline in lines && (lines[options.tagline] || options.tagline === "none")) return lines[options.tagline];
+  if (mode === "mixed") return lines.formats;
+  if (mode === "audio") return lines.nonstop || "listened on Libby";
+  return "read on Libby";
+}
+
 let drawToken = 0;
 async function drawImage(s, shown) {
   const token = ++drawToken;
@@ -482,25 +719,45 @@ async function drawImage(s, shown) {
     document.fonts.load("700 40px Inter"),
     document.fonts.load("400 40px Inter"),
   ]).catch(() => {});
-  const imgs = await Promise.all(shown.map((b) => loadImage(b.coverUrl)));
+  const bgFrom = options.bg === "cover" ? bgBook(shown) : null;
+  const [imgs, bgImg] = await Promise.all([
+    Promise.all(shown.map((b) => loadImage(b.coverUrl))),
+    loadImage(bgFrom?.coverUrl),
+  ]);
   if (token !== drawToken) return; // something changed meanwhile; a newer draw is coming
 
   const ctx = $("canvas").getContext("2d");
-  const [r, g, b] = mood(shown.length ? shown : books);
   const serif = "Fraunces, Georgia, serif", sans = "Inter, system-ui, sans-serif";
   const M = 60; // margin
 
   // background
-  const bg = ctx.createLinearGradient(0, 0, W * 0.4, H);
-  bg.addColorStop(0, `rgb(${r},${g},${b})`);
-  bg.addColorStop(1, "#0d0b10");
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
+  if (bgImg) {
+    blurredCover(ctx, bgImg);
+    const shade = ctx.createLinearGradient(0, 0, 0, H); // keep the white text readable
+    shade.addColorStop(0, "rgba(10,8,12,.35)");
+    shade.addColorStop(0.5, "rgba(10,8,12,.55)");
+    shade.addColorStop(1, "rgba(10,8,12,.85)");
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    const [top, bottom] = options.bg === "custom"
+      ? [options.bg1, options.bg2]
+      : [`rgb(${mood(shown.length ? shown : books).join(",")})`, "#0d0b10"];
+    const bg = ctx.createLinearGradient(0, 0, W * 0.4, H);
+    bg.addColorStop(0, top);
+    bg.addColorStop(1, bottom);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+  }
   const glow = ctx.createRadialGradient(W * 0.85, 120, 0, W * 0.85, 120, 700);
   glow.addColorStop(0, "rgba(255,255,255,.16)");
   glow.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
+
+  // The layout adapts to what was borrowed: only audiobooks, only ebooks, or both.
+  const mode = s.audiobooks && !s.ebooks ? "audio" : s.ebooks && !s.audiobooks ? "read" : "mixed";
+  const plural = (n, word) => `${word}${n === 1 ? "" : "s"}`;
 
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
@@ -517,18 +774,20 @@ async function drawImage(s, shown) {
   ctx.fillText(num, M - 6, 345);
   const numW = ctx.measureText(num).width;
   const tx = M + numW + 24;
-  ctx.font = `600 56px ${serif}`;
-  ctx.fillText(books.length === 1 ? "book" : "books", tx, 260);
+  const word = { audio: plural(books.length, "audiobook"), read: plural(books.length, "ebook"), mixed: plural(books.length, "book") }[mode];
+  const sub = books.length ? tagline(s, mode, plural) : "borrowed";
+  ctx.fillText(fitText(ctx, word, W - M - tx, 56, 600, serif), tx, sub ? 260 : 290);
   ctx.fillStyle = "rgba(255,255,255,.7)";
-  const sub = [];
-  if (s.audiobooks) sub.push(`${s.audiobooks} audiobook${s.audiobooks === 1 ? "" : "s"}`);
-  if (s.ebooks) sub.push(`${s.ebooks} ebook${s.ebooks === 1 ? "" : "s"}`);
-  ctx.fillText(fitText(ctx, sub.join(" · ") || "borrowed", W - M - tx, 34, 400, sans), tx, 320);
+  if (sub) ctx.fillText(fitText(ctx, sub, W - M - tx, 34, 400, sans), tx, 320);
 
-  // hours listened · pages read
+  // amounts: hours listened / pages read, with averages when there's only one kind
   const amounts = [];
+  const avgMin = s.knownMinutes ? s.minutesListened / s.knownMinutes : 0;
+  const avgPages = s.knownPages ? Math.round(s.pagesRead / s.knownPages) : 0;
   if (s.minutesListened) amounts.push([nf.format(hours(s.minutesListened)), "hours listened"]);
   if (s.pagesRead) amounts.push([nf.format(s.pagesRead), "pages read"]);
+  if (mode === "audio" && s.knownMinutes > 1) amounts.push([`${Math.round(avgMin / 6) / 10}`, "hours per book"]);
+  if (mode === "read" && s.knownPages > 1) amounts.push([nf.format(avgPages), "pages per book"]);
   let ax = M;
   amounts.forEach(([n, label], i) => {
     if (i) {
@@ -547,8 +806,36 @@ async function drawImage(s, shown) {
     ax += ctx.measureText(label).width;
   });
 
+  // The bottom holds the sections that are switched on, in the chosen order,
+  // two per row; the cover grid gets whatever space is left above them.
+  const topN = Number(options.topN) || 3;
+  const lineH = topN >= 10 ? 46 : topN >= 5 ? 50 : 54;
+  const secondList = mode === "read" ? s.topPublishers : s.topNarrators;
+  const listH = (list) => 60 + (Math.max(1, Math.min(topN, list?.length || 0)) - 1) * lineH + 24;
+  const on = new Set(options.sections.filter((x) => x.on).map((x) => x.id));
+  const ls = !(on.has("longest") || on.has("shortest")) ? null
+    : mode === "read" ? extremes(books, "pages")
+    : mode === "audio" ? extremes(books, "minutes")
+    : s.audiobooks >= s.ebooks ? extremes(books, "minutes") ?? extremes(books, "pages")
+    : extremes(books, "pages") ?? extremes(books, "minutes");
+  const heights = {
+    authors: listH(s.topAuthors),
+    narrators: listH(secondList),
+    longest: ls ? 120 : 0, // needs two books of known length
+    shortest: ls ? 120 : 0,
+    month: 146,
+    fastest: 120,
+  };
+  const cells = options.sections.filter((x) => x.on && heights[x.id]).map((x) => ({ id: x.id, h: heights[x.id] }));
+  const rowsOf = [];
+  for (let i = 0; i < cells.length; i += 2) rowsOf.push(cells.slice(i, i + 2));
+  const secGap = 56;
+  const stackH = rowsOf.reduce((t, r) => t + Math.max(...r.map((c) => c.h)), 0) + secGap * Math.max(0, rowsOf.length - 1);
+  const bottomTop = H - 76 - stackH;
+
   // cover grid
-  const gap = 18, gridTop = amounts.length ? 500 : 420, gridBottom = 1350;
+  const gap = 18, gridTop = amounts.length ? 495 : 420;
+  const gridBottom = cells.length ? bottomTop - 66 : H - 110;
   const areaW = W - 2 * M, areaH = gridBottom - gridTop;
   const { cols, rows, tw } = gridFor(shown.length, areaW, areaH, gap);
   const th = tw * 4 / 3;
@@ -572,7 +859,11 @@ async function drawImage(s, shown) {
     roundRect(ctx, x, y, tw, th, 12);
     ctx.clip();
     const img = imgs[i];
-    if (img) {
+    if (img && pick.square.includes(book.key)) {
+      // Square art that the CDN squeezed into 3:4: draw it back at 1:1, filling
+      // the tile's height and cropping the sides (the tile clip does the crop).
+      ctx.drawImage(img, x + (tw - th) / 2, y, th, th);
+    } else if (img) {
       const sc = Math.max(tw / img.width, th / img.height); // cover-fit
       const iw = img.width * sc, ih = img.height * sc;
       ctx.drawImage(img, x + (tw - iw) / 2, y + (th - ih) / 2, iw, ih);
@@ -600,7 +891,9 @@ async function drawImage(s, shown) {
     ctx.fillText(t, x, y);
     ctx.letterSpacing = "0px";
   };
-  const ranked = (title, list, x, y, empty) => {
+  // ranked draws a top-N list; value(item) optionally adds a right-aligned figure.
+  const nameSize = topN >= 10 ? 30 : topN >= 5 ? 34 : 36;
+  const ranked = (title, list, x, y, empty, value) => {
     label(title, x, y);
     if (!list.length) {
       ctx.fillStyle = "rgba(255,255,255,.5)";
@@ -608,59 +901,91 @@ async function drawImage(s, shown) {
       ctx.fillText(empty, x, y + 60);
       return;
     }
-    list.slice(0, 3).forEach((a, i) => {
-      const ly = y + 60 + i * 54;
+    list.slice(0, topN).forEach((a, i) => {
+      const ly = y + 60 + i * lineH;
       ctx.fillStyle = "rgba(255,255,255,.45)";
-      ctx.font = `600 34px ${serif}`;
+      ctx.font = `600 ${nameSize - 2}px ${serif}`;
       ctx.fillText(String(i + 1), x, ly);
+      let vw = 0;
+      const v = value?.(a);
+      if (v) {
+        ctx.fillStyle = "rgba(255,255,255,.6)";
+        ctx.font = `400 ${nameSize - 8}px ${sans}`;
+        ctx.textAlign = "right";
+        ctx.fillText(v, x + colW, ly);
+        ctx.textAlign = "left";
+        vw = ctx.measureText(v).width + 16;
+      }
       ctx.fillStyle = "#fff";
-      ctx.fillText(fitText(ctx, a.name, colW - 44, 36, 600, serif), x + 38, ly);
+      const numW = topN >= 10 ? 48 : 38;
+      ctx.fillText(fitText(ctx, a.name, colW - numW - vw, nameSize, 600, serif), x + numW, ly);
     });
   };
 
-  const row1 = 1440;
-  ranked("TOP AUTHORS", s.topAuthors || [], M, row1, "—");
-  ranked("TOP NARRATORS", s.topNarrators || [], rx, row1,
-    !s.metaReady ? "Looking up…" : s.audiobooks ? "Not listed" : "No audiobooks");
-
-  const row2 = 1670;
-  label("BUSIEST MONTH", M, row2);
-  ctx.fillStyle = "#fff";
-  ctx.font = `600 42px ${serif}`;
-  ctx.fillText(s.topMonth || "—", M, row2 + 58);
-  const max = Math.max(...s.months, 1);
-  const barsY = row2 + 136, barsH = 56, bw = (colW - 11 * 8) / 12;
-  s.months.forEach((n, i) => {
-    const h = Math.max(4, (n / max) * barsH);
-    const x = M + i * (bw + 8);
-    ctx.fillStyle = n === max ? "#fff" : "rgba(255,255,255,.4)";
-    roundRect(ctx, x, barsY - h, bw, h, 4);
-    ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255,.55)";
-    ctx.font = `400 18px ${sans}`;
-    ctx.textAlign = "center";
-    ctx.fillText(MONTHS[i][0], x + bw / 2, barsY + 26);
-    ctx.textAlign = "left";
-  });
-
-  if (s.fastest) {
-    label("FASTEST FINISH", rx, row2);
+  const bookCount = options.authorCounts ? (a) => `${a.count} ${plural(a.count, "book")}` : null;
+  const narratorTime = options.narratorHours
+    ? (a) => (a.minutes ? (a.minutes >= 60 ? `${hours(a.minutes)}h` : `${a.minutes}m`) : "")
+    : null;
+  const isMin = ls && ls.longest.minutes > 0 && !(ls.longest.pages > 0);
+  const lenText = (b) => (isMin ? fmtMinutes(b.minutes) : `${nf.format(b.pages)} pages`);
+  const extreme = (t, b, x, y) => {
+    label(`${t} ${isMin ? "LISTEN" : "READ"}`, x, y);
     ctx.fillStyle = "#fff";
-    ctx.font = `600 42px ${serif}`;
-    ctx.fillText(fitText(ctx, s.fastest.title, colW, 42, 600, serif), rx, row2 + 58);
+    ctx.fillText(fitText(ctx, b.title, colW, 40, 600, serif), x, y + 56);
     ctx.fillStyle = "rgba(255,255,255,.7)";
-    const avg = s.returnedLoans > 1 ? ` · avg. ${fmtDays(s.avgDaysKept)}` : "";
-    ctx.fillText(fitText(ctx, `returned in ${fmtDays(s.fastest.days)}${avg}`, colW, 30, 400, sans), rx, row2 + 106);
-  } else {
-    label("LIBRARY", rx, row2);
-    ctx.fillStyle = "#fff";
-    ctx.fillText(fitText(ctx, s.libraries?.[0]?.name || "—", colW, 42, 600, serif), rx, row2 + 58);
+    ctx.fillText(fitText(ctx, lenText(b), colW, 30, 400, sans), x, y + 100);
+  };
+  const drawers = {
+    authors: (x, y) => ranked("TOP AUTHORS", s.topAuthors || [], x, y, "—", bookCount),
+    narrators: (x, y) => mode === "read"
+      ? ranked("TOP PUBLISHERS", s.topPublishers || [], x, y, "—", bookCount)
+      : ranked("TOP NARRATORS", s.topNarrators || [], x, y, s.metaReady ? "Not listed" : "Looking up…", narratorTime),
+    longest: (x, y) => extreme("LONGEST", ls.longest, x, y),
+    shortest: (x, y) => extreme("SHORTEST", ls.shortest, x, y),
+    month: (x, y) => {
+      label("BUSIEST MONTH", x, y);
+      ctx.fillStyle = "#fff";
+      ctx.font = `600 42px ${serif}`;
+      ctx.fillText(s.topMonth || "—", x, y + 58);
+      const max = Math.max(...s.months, 1);
+      const barsY = y + 120, barsH = 50, bw = (colW - 11 * 8) / 12;
+      s.months.forEach((n, i) => {
+        const h = Math.max(4, (n / max) * barsH);
+        const bx = x + i * (bw + 8);
+        ctx.fillStyle = n === max ? "#fff" : "rgba(255,255,255,.4)";
+        roundRect(ctx, bx, barsY - h, bw, h, 4);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,.55)";
+        ctx.font = `400 18px ${sans}`;
+        ctx.textAlign = "center";
+        ctx.fillText(MONTHS[i][0], bx + bw / 2, barsY + 26);
+        ctx.textAlign = "left";
+      });
+    },
+    fastest: (x, y) => {
+      // With no early returns there's no fastest finish; books a month fills in.
+      const [t, big, small] = s.fastest
+        ? ["FASTEST FINISH", s.fastest.title,
+          `returned in ${fmtDays(s.fastest.days)}${s.returnedLoans > 1 ? ` · avg. ${fmtDays(s.avgDaysKept)}` : ""}`]
+        : ["BOOKS A MONTH", String(booksPerMonth(s)), "on average"];
+      label(t, x, y);
+      ctx.fillStyle = "#fff";
+      ctx.fillText(fitText(ctx, big, colW, 42, 600, serif), x, y + 58);
+      ctx.fillStyle = "rgba(255,255,255,.7)";
+      ctx.fillText(fitText(ctx, small, colW, 30, 400, sans), x, y + 106);
+    },
+  };
+  let y = bottomTop;
+  for (const row of rowsOf) {
+    row.forEach((c, i) => drawers[c.id](i ? rx : M, y));
+    y += Math.max(...row.map((c) => c.h)) + secGap;
   }
 
   ctx.fillStyle = "rgba(255,255,255,.45)";
-  const foot = [`${s.totalBorrows} borrows`];
-  if (s.libraries?.length) foot.push(s.libraries[0].name);
-  ctx.fillText(fitText(ctx, foot.join(" · "), W - 2 * M, 24, 400, sans), M, H - 50);
+  const foot = [];
+  if (options.borrows) foot.push(`${nf.format(s.totalBorrows)} ${plural(s.totalBorrows, "borrow")}`);
+  if (options.library && s.libraries?.length) foot.push(s.libraries[0].name);
+  ctx.fillText(fitText(ctx, foot.join(" · "), W - 2 * M, 24, 400, sans), M, H - 40);
 }
 
 // ---- export ----------------------------------------------------------------

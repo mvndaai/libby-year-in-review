@@ -10,7 +10,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", "localhost:8080", "listen address")
-	dir := flag.String("dir", "web", "directory with index.html and main.wasm")
+	dir := flag.String("dir", ".", "directory with index.html (the repo root)")
 	flag.Parse()
 
 	log.Printf("serving %s on http://%s", *dir, *addr)

@@ -19,6 +19,8 @@ The page has three parts next to the image preview:
 - **On the image**: the covers on the image, in order. Drag to rearrange (mouse or touch),
   or focus a cover and use the arrow keys; × or Delete removes one. "Show" limits how many
   appear; covers past the limit stay in the list, faded.
+  If a cover looks squished, its 1:1 button redraws it as square art: OverDrive serves
+  every cover at 3:4, and some square audiobook art gets squeezed to fit.
 - **Books**: every book that year, to find and add to the image. Search by title, author or
   narrator, and sort by last borrowed or returned, title, or author. Sorting doesn't change
   the image order.
@@ -28,13 +30,39 @@ The page has three parts next to the image preview:
 Everything is saved in the browser's localStorage, including the pasted timeline and
 the choices for each year, so a refresh keeps your work. "Clear saved data" resets it.
 
+The image layout follows what you borrowed that year: audiobooks only (hours and
+narrators up front), ebooks only (pages, top publishers), or both. With at least two books
+of known length it also shows the longest and shortest listen (or read).
+
+**Image options** (saved for every year):
+- **Tagline**: the line under the headline. Choose days of nonstop listening, the
+  audiobook/ebook split, hours listened, number of authors, books a month, your own words,
+  or none. "Automatic" picks one that fits the year.
+- **Top lists**: top 3, 5 or 10 authors and narrators. Longer lists leave less room for
+  covers.
+- **Background**: a gradient from the cover colors, one cover blurred (pick which), or a
+  gradient between two colors you choose.
+- **Sections**: top authors, top narrators (top publishers in an ebook-only year),
+  longest, shortest, busiest month and fastest finish. Each can be turned off, and you can
+  drag them (or focus one and use the arrow keys) to reorder. They fill the space under the
+  covers two per row, in that order, and the cover grid grows into the room left by any
+  you turn off.
+- **Checkboxes**: book counts next to top authors and hours next to top narrators (both on
+  by default), and total borrows and your library name in the footer (off by default,
+  since a library name can hint at where you live).
+
+Top narrators are ranked by hours listened, then by number of books.
+
 ## How the numbers work
 - **Loan length**: each borrow is paired with the next "Returned" event for the same title
   (matched by Libby `titleId`, which every entry has; some lack an ISBN). Borrows with no
   return are assumed to run the full lending period from the export ("21 days"), or until
   the next borrow of that title. Holds are ignored.
 - **Narrators and audiobook hours** come from OverDrive's public catalog API
-  (`thunder.api.overdrive.com/v2/media/bulk`), which Libby itself uses.
+  (`thunder.api.overdrive.com/v2/media/bulk`), which Libby itself uses. The general catalog
+  lists no formats (so no running time) for some titles, often ones no longer sold. Those
+  are looked up again at the library you borrowed them from
+  (`/v2/libraries/<library>/media/bulk`).
 - **Ebook pages** come from Open Library (median page count across the work's editions),
   looked up by ISBN, then by title and author.
 - Hours and pages count each distinct title once per year, and assume you finished it
@@ -45,12 +73,19 @@ GitHub Pages.
 
 ## Run locally
 ```sh
-make serve   # builds web/main.wasm and serves web/ at http://localhost:8080
+make serve   # builds web/main.wasm and serves the repo root at http://localhost:8080
 ```
-Any static file server pointed at `web/` works too, after `make build`.
+Any static file server pointed at the repo root works too, after `make build`.
+
+## GitHub Pages
+`index.html` is at the repo root, and the built `web/main.wasm` and `web/wasm_exec.js`
+are committed, so Pages can serve the repo as-is: **Settings → Pages → Deploy from a
+branch → `main` / (root)**. `.nojekyll` turns off Jekyll processing. After changing Go
+code, run `make build` and commit the new `web/main.wasm`.
 
 ## Layout
 - `review/` – pure Go: parse the export, pair loans, compute per-year stats (`go test ./...`).
 - `cmd/wasm/` – exposes `libby.load`, `libby.enrich`, `libby.stats` to JavaScript.
 - `cmd/server/` – tiny static file server for local testing.
-- `web/` – `index.html` + `app.js` (input, cover arranger, book list, DNF, canvas drawing).
+- `index.html` – the page.
+- `web/` – `app.js` (input, cover arranger, book list, DNF, canvas drawing) and the built wasm.

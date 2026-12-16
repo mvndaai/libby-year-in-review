@@ -49,7 +49,7 @@ func TestForYear(t *testing.T) {
 	if s.Audiobooks != 1 || s.Ebooks != 1 {
 		t.Fatalf("formats = %d/%d", s.Audiobooks, s.Ebooks)
 	}
-	if s.TopAuthors[0] != (Count{"X", 2}) {
+	if s.TopAuthors[0] != (Count{Name: "X", Count: 2}) {
 		t.Fatalf("top author = %+v", s.TopAuthors)
 	}
 	if s.TopMonth != "March" || s.Months[2] != 2 {
@@ -110,18 +110,56 @@ func TestNarrators(t *testing.T) {
 	if got := ex.TitleIDs(); fmt.Sprint(got) != "[1 2 3]" {
 		t.Fatalf("ids = %v", got)
 	}
-	m := map[string]TitleMeta{}
+	m := Meta{"3": {Pages: 300}}
 	err := ParseMeta([]byte(`[
-		{"id":"1","creators":[{"name":"X","role":"Author"},{"name":"N1","role":"Narrator"},{"name":"N2","role":"Narrator"}]},
-		{"id":"2","creators":[{"name":"N1","role":"Narrator"}]}
+		{"id":"1","creators":[{"name":"X","role":"Author"},{"name":"N1","role":"Narrator"},{"name":"N2","role":"Narrator"}],
+		 "formats":[{"id":"audiobook-overdrive","duration":"14:14:56"},{"id":"audiobook-mp3","duration":"14:18:50"}]},
+		{"id":"2","creators":[{"name":"N1","role":"Narrator"}],"formats":[{"id":"audiobook-mp3","duration":"01:00:00"}]}
 	]`), m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ex.SetMeta(m)
 	s := ex.ForYear(2026, now, nil)
-	if !s.MetaReady || fmt.Sprint(s.TopNarrators) != "[{N1 2} {N2 1}]" {
+	if !s.MetaReady || fmt.Sprint(s.TopNarrators) != "[{N1 2 919} {N2 1 859}]" {
 		t.Fatalf("narrators = %v", s.TopNarrators)
+	}
+	if s.MinutesListened != 919 || s.KnownMinutes != 2 || s.PagesRead != 300 || s.KnownPages != 1 {
+		t.Fatalf("lengths = %d min (%d), %d pages (%d)", s.MinutesListened, s.KnownMinutes, s.PagesRead, s.KnownPages)
+	}
+}
+
+func TestNarratorOrderAndLibraryFallback(t *testing.T) {
+	withLib := func(e string) string { return strings.Replace(e, `"text":"L"}`, `"text":"L","key":"lib"}`, 1) }
+	ex := export(t,
+		withLib(ev("1", "A", "X", "audiobook", "Borrowed", "", ms(2026, 3, 1))),
+		withLib(ev("2", "B", "X", "audiobook", "Borrowed", "", ms(2026, 4, 1))),
+		withLib(ev("3", "C", "Y", "audiobook", "Borrowed", "", ms(2026, 5, 1))),
+	)
+	m := Meta{}
+	// The general catalog has no formats for title 2.
+	if err := ParseMeta([]byte(`[
+		{"id":"1","creators":[{"name":"Short","role":"Narrator"}],"formats":[{"id":"audiobook-mp3","duration":"02:00:00"}]},
+		{"id":"2","creators":[{"name":"Short","role":"Narrator"}],"formats":[]},
+		{"id":"3","creators":[{"name":"Long","role":"Narrator"}],"formats":[{"id":"audiobook-mp3","duration":"20:00:00"}]}
+	]`), m); err != nil {
+		t.Fatal(err)
+	}
+	urls := ex.LibraryMetaURLs(m)
+	if fmt.Sprint(urls) != "[https://thunder.api.overdrive.com/v2/libraries/lib/media/bulk?titleIds=2]" {
+		t.Fatalf("library urls = %v", urls)
+	}
+	// The library's copy has the duration but no creators; narrators stay.
+	if err := ParseMeta([]byte(`[{"id":"2","formats":[{"id":"audiobook-overdrive","duration":"03:00:00"}]}]`), m); err != nil {
+		t.Fatal(err)
+	}
+	ex.SetMeta(m)
+	s := ex.ForYear(2026, now, nil)
+	if fmt.Sprint(s.TopNarrators) != "[{Long 1 1200} {Short 2 300}]" {
+		t.Fatalf("narrators = %v", s.TopNarrators)
+	}
+	if len(ex.LibraryMetaURLs(m)) != 0 {
+		t.Fatal("no more lookups needed")
 	}
 }
 

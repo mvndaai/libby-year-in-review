@@ -140,6 +140,19 @@ func enrich(js.Value, []js.Value) any {
 				return nil, fmt.Errorf("looking up narrators and lengths: %w", err)
 			}
 		}
+
+		// Some titles have no formats in the general catalog; ask the library
+		// they were borrowed from. A failure here only leaves those lengths unknown.
+		for _, u := range ex.LibraryMetaURLs(meta) {
+			wg.Go(func() {
+				if body, err := get(u); err == nil {
+					mu.Lock()
+					_ = review.ParseMeta([]byte(body), meta)
+					mu.Unlock()
+				}
+			})
+		}
+		wg.Wait()
 		ex.SetMeta(meta)
 		return nil, nil
 	})

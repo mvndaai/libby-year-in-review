@@ -49,6 +49,47 @@ func MetaURLs(ids []string) []string {
 	return urls
 }
 
+// LibraryMetaURLs returns library-scoped bulk media URLs for borrowed
+// audiobooks that m has no running time for. The general catalog lists no
+// formats (so no duration) for some titles, often ones no longer sold, but the
+// library they were borrowed from may still have them. Each title is looked up
+// at the library of its latest borrow.
+func (ex *Export) LibraryMetaURLs(m Meta) []string {
+	type borrow struct {
+		lib string
+		at  int64
+	}
+	latest := map[string]borrow{}
+	for _, e := range ex.Timeline {
+		id := e.Title.TitleID
+		if e.Activity != Borrowed || e.Cover.Format != "audiobook" || id == "" || e.Library.Key == "" || m[id].Minutes > 0 {
+			continue
+		}
+		if b, ok := latest[id]; !ok || e.Timestamp > b.at {
+			latest[id] = borrow{e.Library.Key, e.Timestamp}
+		}
+	}
+	byLib := map[string][]string{}
+	for id, b := range latest {
+		byLib[b.lib] = append(byLib[b.lib], id)
+	}
+	libs := make([]string, 0, len(byLib))
+	for k := range byLib {
+		libs = append(libs, k)
+	}
+	sort.Strings(libs)
+	var urls []string
+	for _, lib := range libs {
+		ids := byLib[lib]
+		sort.Strings(ids)
+		for i := 0; i < len(ids); i += MetaBatchSize {
+			j := min(i+MetaBatchSize, len(ids))
+			urls = append(urls, "https://thunder.api.overdrive.com/v2/libraries/"+url.PathEscape(lib)+"/media/bulk?titleIds="+strings.Join(ids[i:j], ","))
+		}
+	}
+	return urls
+}
+
 // ParseMeta reads a bulk media response into m: narrators and, for
 // audiobooks, the running time.
 func ParseMeta(data []byte, m Meta) error {
@@ -68,11 +109,14 @@ func ParseMeta(data []byte, m Meta) error {
 	}
 	for _, it := range items {
 		tm := m[it.ID]
-		tm.Narrators = nil
+		var narrators []string
 		for _, c := range it.Creators {
 			if c.Role == "Narrator" && c.Name != "" {
-				tm.Narrators = append(tm.Narrators, c.Name)
+				narrators = append(narrators, c.Name)
 			}
+		}
+		if len(narrators) > 0 { // a later, library-scoped response may omit creators
+			tm.Narrators = narrators
 		}
 		// Formats of one title (OverDrive, MP3) differ by seconds; take the longest.
 		for _, f := range it.Formats {
