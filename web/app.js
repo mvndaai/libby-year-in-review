@@ -178,6 +178,7 @@ $("bgCover").addEventListener("change", () => {
 
 // ---- boot wasm -------------------------------------------------------------
 
+const go = new Go();
 // The page scrolls itself to the results once the timeline loads, so the
 // browser's own scroll restore on refresh would only fight it.
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -188,29 +189,8 @@ window.addEventListener("libby-ready", () => {
   const saved = store.get("libby-export");
   if (typeof saved === "string" && saved) loadText(saved, true);
 });
-
-// loadWasmExec loads the Go/TinyGo glue script from the CDN. web/wasm_exec_src.js
-// (written by `make build`) names the copy that matches the compiler that built
-// main.wasm, with an integrity hash, so a mismatched file is refused.
-function loadWasmExec() {
-  return new Promise((resolve, reject) => {
-    const { url, integrity } = window.wasmExec || {};
-    if (!url) return reject(new Error("web/wasm_exec_src.js is missing. Run make build."));
-    const s = document.createElement("script");
-    s.src = url;
-    if (integrity) s.integrity = integrity;
-    s.crossOrigin = "anonymous";
-    s.onload = resolve;
-    s.onerror = () => reject(new Error(`couldn't load ${url} (offline, or it doesn't match this build)`));
-    document.head.append(s);
-  });
-}
-
-loadWasmExec()
-  .then(() => {
-    const go = new Go();
-    return WebAssembly.instantiateStreaming(fetch("web/main.wasm"), go.importObject).then((r) => go.run(r.instance));
-  })
+WebAssembly.instantiateStreaming(fetch("web/main.wasm"), go.importObject)
+  .then((r) => go.run(r.instance))
   .catch((e) => setStatus("Could not start the app: " + e.message, true));
 
 function setStatus(msg, isErr = false) {

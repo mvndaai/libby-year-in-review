@@ -33,7 +33,5 @@ go.work.sum
 # .idea/
 # .vscode/
 
-# web/main.wasm and web/wasm_exec_src.js are committed on purpose: GitHub Pages
-# serves the repo root as-is. Run `make build` before committing changes to Go code.
-# wasm_exec.js itself comes from jsDelivr (see web/wasm_exec_src.js).
-web/wasm_exec.js
+# web/main.wasm and web/wasm_exec.js are committed on purpose: GitHub Pages serves
+# the repo root as-is. Run `make build` before committing changes to Go code.
